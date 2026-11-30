@@ -1,5 +1,7 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include "../theme.hpp"
+#include <srz80/imgui_input.hpp>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <cmath>
@@ -26,8 +28,9 @@ void App::project_settings() {
     }
     const auto *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(920.0f, viewport->WorkSize.x * 0.9f),
-                                  std::min(620.0f, viewport->WorkSize.y * 0.9f)), ImGuiCond_Appearing);
+    if (ImGui::IsPopupOpen(title))
+        layout::set_next_form_size(std::min(920.0f, viewport->WorkSize.x * 0.9f),
+                                   std::min(620.0f, viewport->WorkSize.y * 0.9f));
     bool open = true;
     if (!ImGui::BeginPopupModal(title, &open, ImGuiWindowFlags_NoDocking)) return;
     if (!project_session.loaded() || project_settings_generation != project_session.generation()) {
@@ -46,16 +49,22 @@ void App::project_settings() {
                                   "Project Workspace Manifest Directory", "Input Video Keyboard Mouse Mode Relative Absolute",
                                   "Audio Gain dB Compressor Downward Upward Threshold Ratio Attack Release Knee Boost Makeup Soft clip"};
     const bool filtering = project_settings_filter.IsActive();
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    ImGui::BeginChild("categories", ImVec2(180, -footer));
-    for (int i = 0; i < 5; ++i) {
-        if (filtering && !project_settings_filter.PassFilter(search_terms[i])) continue;
-        if (ImGui::Selectable(categories[i], project_settings_category == i))
-            project_settings_category = i;
+    const float footer = layout::settings_footer_height();
+    if (ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 30) {
+        ImGui::BeginChild("categories", ImVec2(std::max(180.0f, ImGui::GetFontSize() * 8), -footer));
+        for (int i = 0; i < IM_ARRAYSIZE(categories); ++i) {
+            if (filtering && !project_settings_filter.PassFilter(search_terms[i])) continue;
+            if (ImGui::Selectable(categories[i], project_settings_category == i))
+                project_settings_category = i;
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+    } else if (!filtering) {
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::Combo("##category", &project_settings_category, categories, IM_ARRAYSIZE(categories));
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
     ImGui::BeginChild("properties", ImVec2(0, -footer));
+    const bool inline_labels = layout::inline_form_labels();
     bool any = false;
     ImGui::BeginDisabled(project_session.busy());
     for (int category = 0; category < 5; ++category) {
@@ -89,12 +98,10 @@ void App::project_settings() {
                 section_heading(title.c_str(), true);
                 bool edited = false;
                 bool deleted = false;
-                if (ImGui::BeginTable("input-fields", 2, ImGuiTableFlags_BordersInnerV)) {
-                    ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                if (layout::begin_form_table("input-fields", inline_labels, ImGuiTableFlags_BordersInnerV)) {
                     auto field = [&](const char *label) {
-                        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
-                        ImGui::TextUnformatted(label); ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN);
+                        layout::form_label(label, inline_labels);
+                        layout::form_value(inline_labels);
                     };
                     auto select = [&](const char *label, std::string &key, bool mouse) {
                         field(label);
@@ -148,18 +155,12 @@ void App::project_settings() {
             continue;
         }
         ImGui::PushID(category);
-        if (ImGui::BeginTable("fields", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        if (layout::begin_form_table("fields", inline_labels, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
             auto row = [&](const char *label, const char *search) {
                 if (filtering && !project_settings_filter.PassFilter(search)) return false;
                 any = true;
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(label);
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-FLT_MIN);
+                layout::form_label(label, inline_labels);
+                layout::form_value(inline_labels);
                 return true;
             };
             if (category == 0) {
@@ -178,13 +179,14 @@ void App::project_settings() {
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, section_heading_background());
                     ImGui::TableNextColumn();
                     section_heading(label);
-                    ImGui::TableNextColumn();
+                    if (inline_labels)
+                        ImGui::TableNextColumn();
                 };
                 if (!filtering || project_settings_filter.PassFilter("Audio Gain dB")) {
                     section("Gain");
                     row("Level", "Audio Gain dB");
                     float db = project_audio_draft.gain_tenths / 10.0f;
-                    if (ImGui::SliderFloat("##gain", &db, -36.0f, 24.0f, "%+.1f dB", ImGuiSliderFlags_AlwaysClamp))
+                    if (srz80::gui::slider_float("##gain", &db, -36.0f, 24.0f, "%+.1f dB", ImGuiSliderFlags_AlwaysClamp))
                         project_audio_draft.gain_tenths = static_cast<int>(std::lround(db * 10.0f));
                 }
                 const bool compressor_visible = !filtering || project_settings_filter.PassFilter("Audio Compressor") ||
@@ -203,7 +205,7 @@ void App::project_settings() {
                     const auto flags = ImGuiSliderFlags_AlwaysClamp |
                         ((parameter.member == &CompressorSettings::attack_ms ||
                           parameter.member == &CompressorSettings::release_ms) ? ImGuiSliderFlags_Logarithmic : 0);
-                    ImGui::SliderFloat("##value", &(compressor.*parameter.member), parameter.minimum,
+                    srz80::gui::slider_float("##value", &(compressor.*parameter.member), parameter.minimum,
                                        parameter.maximum, parameter.format, flags);
                     if (ImGui::IsItemHovered()) {
                         if (parameter.member == &CompressorSettings::downward_ratio ||
@@ -249,19 +251,16 @@ void App::project_settings() {
         if (project_session.commit_rack_info(project_settings_draft))
             rack_info_initialized = false;
     };
-    if (changed) {
-        ImGui::TextDisabled("Unapplied changes");
-        ImGui::SameLine();
-    }
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - 286));
-    if (ImGui::Button("Cancel", ImVec2(90, 0))) ImGui::CloseCurrentPopup();
-    ImGui::SameLine();
+    layout::settings_footer(changed);
+    if (ImGui::Button("Cancel", ImVec2(layout::settings_button_width("Cancel"), 0)))
+        ImGui::CloseCurrentPopup();
+    layout::same_line_if_fits(layout::settings_button_width("Apply"));
     ImGui::BeginDisabled(project_session.busy() || !changed);
-    if (ImGui::Button("Apply", ImVec2(90, 0))) apply();
+    if (ImGui::Button("Apply", ImVec2(layout::settings_button_width("Apply"), 0))) apply();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::settings_button_width("OK"));
     ImGui::BeginDisabled(project_session.busy());
-    if (ImGui::Button("OK", ImVec2(90, 0))) {
+    if (ImGui::Button("OK", ImVec2(layout::settings_button_width("OK"), 0))) {
         apply();
         ImGui::CloseCurrentPopup();
     }

@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_dialog.h>
 #include <srz80/version.h>
@@ -194,7 +195,7 @@ void App::select_rack_thumbnail_file_dialog() {
 }
 
 void App::import_layout_dialog() {
-    if (layout_dialog_pending || layout_file_operation.valid() || layout_import_step)
+    if (layout_busy())
         return;
     static const SDL_DialogFileFilter filters[] = {
         {"ImGui layout", "ini"},
@@ -210,7 +211,7 @@ void App::import_layout_dialog() {
 }
 
 void App::export_layout_dialog() {
-    if (layout_dialog_pending || layout_file_operation.valid() || layout_import_step)
+    if (layout_busy())
         return;
     static const SDL_DialogFileFilter filters[] = {
         {"ImGui layout", "ini"},
@@ -368,14 +369,16 @@ void App::draw_project_modals() {
         open_new_project_dialog = false;
         ImGui::OpenPopup("Create New Project");
     }
-    if (ImGui::BeginPopupModal("Create New Project", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::IsPopupOpen("Create New Project"))
+        layout::set_next_form_size(590, 0);
+    if (ImGui::BeginPopupModal("Create New Project")) {
+        ImGui::TextUnformatted("Project name");
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        ImGui::SetNextItemWidth(440.0f);
-        ImGui::InputText("Project name", new_project_name, sizeof(new_project_name));
-        ImGui::SetNextItemWidth(360.0f);
-        ImGui::InputText("Projects folder", new_project_parent, sizeof(new_project_parent));
-        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputText("##Project name", new_project_name, sizeof(new_project_name));
+        layout::path_field("Projects folder", "Browse...");
+        ImGui::InputText("##Projects folder", new_project_parent, sizeof(new_project_parent));
+        layout::same_line_if_fits(layout::button_width("Browse..."));
         if (ImGui::Button("Browse...")) browse_new_project_parent();
         const auto name = std::filesystem::path(new_project_name);
         const auto parent = std::filesystem::path(new_project_parent);
@@ -383,7 +386,11 @@ void App::draw_project_modals() {
         const bool valid_parent = new_project_parent[0] && !parent.empty();
         const auto destination = valid_name && valid_parent ? (parent / name).lexically_normal()
                                                             : std::filesystem::path{};
-        if (!destination.empty()) ImGui::TextDisabled("%s", destination.string().c_str());
+        if (!destination.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", destination.string().c_str());
+            ImGui::PopStyleColor();
+        }
         std::error_code destination_error;
         const bool destination_exists = !destination.empty() &&
                                         std::filesystem::exists(destination, destination_error);
@@ -397,7 +404,7 @@ void App::draw_project_modals() {
             project_session.resolve_path(operation, destination);
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        layout::same_line_if_fits(layout::button_width("Cancel"));
         if (ImGui::Button("Cancel")) {
             const auto operation = new_project_dialog_operation;
             new_project_dialog_operation = 0;
@@ -641,6 +648,16 @@ void App::menu() {
     }
 
     if (!show_welcome && ImGui::BeginMenu("View")) {
+        if (ImGui::BeginMenu("Workspace")) {
+            if (ImGui::MenuItem("Standard", nullptr, !compact_workspace, !layout_busy()))
+                switch_workspace(false);
+            if (ImGui::MenuItem("Compact", nullptr, compact_workspace, !layout_busy()))
+                switch_workspace(true);
+            if (compact_workspace)
+                ImGui::MenuItem("Sidebar", nullptr, &compact_sidebar);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         ImGui::MenuItem("Project files", nullptr, &show_project_files);
         ImGui::MenuItem("Text editor", nullptr, &show_text_editor);
         ImGui::Separator();

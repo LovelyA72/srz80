@@ -1,4 +1,6 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
+#include <srz80/imgui_input.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -83,10 +85,13 @@ void App::rack_info() {
 
     const float field_x = ImGui::GetCursorPosX() + ImGui::CalcTextSize("Version").x +
                           ImGui::GetStyle().ItemSpacing.x;
+    const bool inline_labels = ImGui::GetContentRegionAvail().x >= layout::field_width("Version 000000000000");
     const auto text_field = [&](const char *label, const char *id, auto &buffer) {
-        ImGui::AlignTextToFramePadding();
+        if (inline_labels)
+            ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(label);
-        ImGui::SameLine(field_x);
+        if (inline_labels)
+            ImGui::SameLine(field_x);
         ImGui::SetNextItemWidth(-FLT_MIN);
         return ImGui::InputText(id, buffer.data(), buffer.size());
     };
@@ -96,14 +101,15 @@ void App::rack_info() {
 
     if (rack_thumbnail_texture) {
         const float longest = static_cast<float>(std::max(rack_thumbnail_width, rack_thumbnail_height));
-        const float scale = longest > 240.0f ? 240.0f / longest : 1.0f;
+        const float limit = std::clamp(ImGui::GetContentRegionAvail().x, 1.0f, 240.0f);
+        const float scale = std::min(1.0f, limit / longest);
         ImGui::Image(ImTextureID(reinterpret_cast<uintptr_t>(rack_thumbnail_texture)),
                      ImVec2(rack_thumbnail_width * scale, rack_thumbnail_height * scale));
     } else {
         ImGui::TextDisabled(rack_thumbnail_job.valid() ? "Loading image..." : "No image");
     }
     if (ImGui::Button("Choose image...")) select_rack_thumbnail_file_dialog();
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Remove image"));
     ImGui::BeginDisabled(rack_info_draft.thumbnail.empty());
     if (ImGui::Button("Remove image")) {
         rack_info_draft.thumbnail.clear();
@@ -182,7 +188,7 @@ void App::memory_buses() {
                          {"unclaimed", 0}, {"resolver", "priority"}});
         load(static_cast<int>(draft.size()) - 1);
     }
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Remove bus"));
     ImGui::BeginDisabled(selected_bus < 0);
     if (ImGui::Button("Remove bus")) {
         draft.erase(draft.begin() + selected_bus);
@@ -191,11 +197,16 @@ void App::memory_buses() {
     ImGui::EndDisabled();
     if (selected_bus >= 0 && selected_bus < static_cast<int>(draft.size())) {
         ImGui::Separator();
-        bool edited = ImGui::InputText("Name", name.data(), name.size());
-        edited |= ImGui::InputText("Maximum", maximum.data(), maximum.size());
-        edited |= ImGui::SliderInt("Unclaimed byte", &fallback, 0, 255);
+        ImGui::TextUnformatted("Name");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        bool edited = ImGui::InputText("##Name", name.data(), name.size());
+        layout::labeled_field("Maximum", layout::hex_width());
+        edited |= ImGui::InputText("##Maximum", maximum.data(), maximum.size());
+        layout::labeled_field("Unclaimed byte", layout::field_width("255") + ImGui::GetFrameHeight());
+        edited |= srz80::gui::slider_int("##Unclaimed byte", &fallback, 0, 255);
         const char *resolvers[] = {"Priority", "Bitwise OR"};
-        edited |= ImGui::Combo("Resolver", &resolver, resolvers, 2);
+        layout::labeled_field("Resolver", layout::field_width("Bitwise OR") + ImGui::GetFrameHeight());
+        edited |= ImGui::Combo("##Resolver", &resolver, resolvers, 2);
         edited |= ImGui::Checkbox("Random unclaimed reads", &random);
         if (edited) {
             auto &bus = draft[selected_bus];
@@ -217,7 +228,7 @@ void App::memory_buses() {
         project_session.request(std::move(action));
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Discard changes"));
     if (ImGui::Button("Discard changes")) {
         draft = project_session.document().value("spaces", nlohmann::json::array());
         load(draft.empty() ? -1 : 0);

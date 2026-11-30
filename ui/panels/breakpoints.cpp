@@ -1,5 +1,5 @@
 #include "../gui.hpp"
-#include <algorithm>
+#include "../layout.hpp"
 
 namespace srz80::ui {
 
@@ -9,8 +9,10 @@ void App::breakpoints() {
         ImGui::End();
         return;
     }
+    layout::next_field_width(FLT_MAX, "Space");
     select_space("Space");
     const char *kinds[]{"Execution (selected card)", "Read", "Write", "Read or write"};
+    layout::next_field_width(FLT_MAX, "Kind");
     ImGui::Combo("Kind", &bp_type, kinds, 4);
     hex_input("First", bp_first);
     hex_input("Last", bp_last);
@@ -30,11 +32,16 @@ void App::breakpoints() {
             toggle = b.id;
             toggle_value = enabled;
         }
-        ImGui::SameLine();
-        ImGui::Text("%s | card %llu space %llu | %llX..%llX", kinds[b.operations],
+        char description[192];
+        std::snprintf(description, sizeof(description), "%s | card %llu space %llu | %llX..%llX", kinds[b.operations],
                     static_cast<unsigned long long>(b.card), static_cast<unsigned long long>(b.space),
                     static_cast<unsigned long long>(b.first), static_cast<unsigned long long>(b.last));
-        ImGui::SameLine();
+        const float description_width = ImGui::CalcTextSize(description).x;
+        const float delete_width = layout::button_width("Delete");
+        if (!layout::same_line_if_fits(description_width + ImGui::GetStyle().ItemSpacing.x + delete_width))
+            layout::same_line_if_fits(description_width);
+        ImGui::TextWrapped("%s", description);
+        layout::same_line_if_fits(delete_width);
         if (ImGui::SmallButton("Delete"))
             remove = b.id;
         ImGui::PopID();

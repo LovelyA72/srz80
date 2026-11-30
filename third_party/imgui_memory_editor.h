@@ -65,6 +65,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <stdio.h>      // sprintf, scanf
 #include <stdint.h>     // uint8_t, etc.
 
@@ -257,7 +258,8 @@ struct MemoryEditor
             footer_height += height_separator + ImGui::GetFrameHeightWithSpacing() * 1;
         if (OptShowDataPreview)
             footer_height += height_separator + ImGui::GetFrameHeightWithSpacing() * 1 + ImGui::GetTextLineHeightWithSpacing() * 3;
-        ImGui::BeginChild("##scrolling", ImVec2(-FLT_MIN, -footer_height), ImGuiChildFlags_None, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav);
+        ImGui::BeginChild("##scrolling", ImVec2(-FLT_MIN, -footer_height), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_HorizontalScrollbar);
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
 
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
@@ -598,10 +600,16 @@ struct MemoryEditor
         IM_UNUSED(base_display_addr);
         ImU8* mem_data = (ImU8*)mem_data_void;
         ImGuiStyle& style = ImGui::GetStyle();
-        ImGui::AlignTextToFramePadding();
+        const float type_width = (s.GlyphWidth * 10.0f) + style.FramePadding.x * 2.0f + style.ItemInnerSpacing.x;
+        const float endian_width = (s.GlyphWidth * 6.0f) + style.FramePadding.x * 2.0f + style.ItemInnerSpacing.x;
+        const bool type_fits = ImGui::GetContentRegionAvail().x >=
+            ImGui::CalcTextSize("Preview as:").x + style.ItemSpacing.x + type_width;
+        if (type_fits)
+            ImGui::AlignTextToFramePadding();
         ImGui::Text("Preview as:");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth((s.GlyphWidth * 10.0f) + style.FramePadding.x * 2.0f + style.ItemInnerSpacing.x);
+        if (type_fits)
+            ImGui::SameLine();
+        ImGui::SetNextItemWidth(std::clamp(type_width, 1.0f, std::max(1.0f, ImGui::GetContentRegionAvail().x)));
 
         static const ImGuiDataType supported_data_types[] = { ImGuiDataType_S8, ImGuiDataType_U8, ImGuiDataType_S16, ImGuiDataType_U16, ImGuiDataType_S32, ImGuiDataType_U32, ImGuiDataType_S64, ImGuiDataType_U64, ImGuiDataType_Float, ImGuiDataType_Double };
         if (ImGui::BeginCombo("##combo_type", DataTypeGetDesc(PreviewDataType), ImGuiComboFlags_HeightLargest))
@@ -614,8 +622,10 @@ struct MemoryEditor
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth((s.GlyphWidth * 6.0f) + style.FramePadding.x * 2.0f + style.ItemInnerSpacing.x);
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + endian_width <= right)
+            ImGui::SameLine();
+        ImGui::SetNextItemWidth(std::clamp(endian_width, 1.0f, std::max(1.0f, ImGui::GetContentRegionAvail().x)));
         ImGui::Combo("##combo_endianness", &PreviewEndianness, "LE\0BE\0\0");
 
         char buf[128] = "";
@@ -623,14 +633,14 @@ struct MemoryEditor
         bool has_value = DataPreviewAddr != (size_t)-1;
         if (has_value)
             DrawPreviewData(DataPreviewAddr, mem_data, mem_size, PreviewDataType, DataFormat_Dec, buf, (size_t)IM_ARRAYSIZE(buf));
-        ImGui::Text("Dec"); ImGui::SameLine(x); ImGui::TextUnformatted(has_value ? buf : "N/A");
+        ImGui::Text("Dec"); ImGui::SameLine(x); ImGui::TextWrapped("%s", has_value ? buf : "N/A");
         if (has_value)
             DrawPreviewData(DataPreviewAddr, mem_data, mem_size, PreviewDataType, DataFormat_Hex, buf, (size_t)IM_ARRAYSIZE(buf));
-        ImGui::Text("Hex"); ImGui::SameLine(x); ImGui::TextUnformatted(has_value ? buf : "N/A");
+        ImGui::Text("Hex"); ImGui::SameLine(x); ImGui::TextWrapped("%s", has_value ? buf : "N/A");
         if (has_value)
             DrawPreviewData(DataPreviewAddr, mem_data, mem_size, PreviewDataType, DataFormat_Bin, buf, (size_t)IM_ARRAYSIZE(buf));
         buf[IM_ARRAYSIZE(buf) - 1] = 0;
-        ImGui::Text("Bin"); ImGui::SameLine(x); ImGui::TextUnformatted(has_value ? buf : "N/A");
+        ImGui::Text("Bin"); ImGui::SameLine(x); ImGui::TextWrapped("%s", has_value ? buf : "N/A");
     }
 
     // Utilities for Data Preview (since we don't access imgui_internal.h)

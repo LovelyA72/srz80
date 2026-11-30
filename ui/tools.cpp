@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <imgui_internal.h>
 #include <iterator>
 #include <stdexcept>
 #ifdef _WIN32
@@ -674,12 +675,20 @@ void App::draw_tools() {
     for (auto &tool : tools) {
         if (!tool.open)
             continue;
+        auto &next_window = ImGui::GetCurrentContext()->NextWindowData;
+        const bool suggest_dock = compact_workspace_dock &&
+            !(next_window.HasFlags & ImGuiNextWindowDataFlags_HasDock);
+        if (suggest_dock)
+            ImGui::SetNextWindowDockID(compact_workspace_dock, ImGuiCond_FirstUseEver);
         if (tool.api && tool.api->id && pending_tool_focus == tool.api->id) {
             ImGui::SetNextWindowFocus();
             pending_tool_focus.clear();
         }
         uint32_t open = 1;
         auto status = tool.api->draw(tool.instance, &open);
+        if (suggest_dock && next_window.DockId == compact_workspace_dock &&
+            next_window.DockCond == ImGuiCond_FirstUseEver)
+            next_window.HasFlags &= ~ImGuiNextWindowDataFlags_HasDock;
         tool.open = open != 0;
         if (status != SRH_OK) {
             controller.log_message("[tool] " + std::string(tool.api->name) +

@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -99,6 +100,7 @@ void App::console() {
     for (const auto &card : cards)
         if (card.id == provider)
             label = card.display_name() + " #" + std::to_string(card.id);
+    layout::next_field_width(layout::field_width(label.c_str()) + ImGui::GetFrameHeight(), "Provider");
     if (ImGui::BeginCombo("Provider", label.c_str())) {
         for (const auto &endpoint : snapshot->inspection->text_endpoints)
             for (const auto &card : cards)
@@ -112,13 +114,15 @@ void App::console() {
             }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::checkbox_width("Autoscroll"));
     ImGui::Checkbox("Autoscroll", &console_autoscroll);
+    ImGui::TextUnformatted("ASCII input");
+    ImGui::SetNextItemWidth(-FLT_MIN);
     if (focus_console_input) {
         ImGui::SetKeyboardFocusHere();
         focus_console_input = false;
     }
-    if (ImGui::InputText("ASCII input", console_input, sizeof(console_input),
+    if (ImGui::InputText("##ASCII input", console_input, sizeof(console_input),
                          ImGuiInputTextFlags_EnterReturnsTrue |
                              ImGuiInputTextFlags_CallbackEdit,
                          App::console_input_callback, this)) {
@@ -131,15 +135,14 @@ void App::console() {
         focus_console_input = true;
     }
     note_text_input(console_input, sizeof(console_input));
-    ImGui::SameLine();
     ImGui::Checkbox("Live mode", &console_live_mode);
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Send"));
     if (ImGui::Button("Send") && console_input[0]) {
         send_console_input(console_input);
         console_input[0] = 0;
         focus_console_input = true;
     }
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Copy visible text"));
     if (ImGui::Button("Copy visible text"))
         copy_console_text();
 

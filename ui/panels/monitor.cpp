@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <algorithm>
 #include <string>
 
@@ -19,28 +20,32 @@ void App::monitor() {
     const char *ops[]{"All", "Read", "Write"};
     const char *kinds[]{"All", "Opcode", "Operand", "Data read", "Data write",
                         "I/O read", "I/O write", "Interrupt ack"};
-    ImGui::Combo("Operation", &filter_op, ops, 3);
-    ImGui::SameLine();
-    ImGui::Combo("Kind", &filter_kind, kinds, 8);
-    ImGui::InputScalar("Master (0 = all)", ImGuiDataType_U64, &filter_master);
-    ImGui::SameLine();
-    ImGui::InputScalar("Space (0 = all)", ImGuiDataType_U64, &filter_space);
+    const float combo_width = layout::field_width("Interrupt ack") + ImGui::GetFrameHeight();
+    const float id_width = layout::field_width("18446744073709551615");
+    layout::labeled_field("Operation", combo_width);
+    ImGui::Combo("##Operation", &filter_op, ops, 3);
+    layout::labeled_field("Kind", combo_width, true);
+    ImGui::Combo("##Kind", &filter_kind, kinds, 8);
+    layout::labeled_field("Master (0 = all)", id_width);
+    ImGui::InputScalar("##Master", ImGuiDataType_U64, &filter_master);
+    layout::labeled_field("Space (0 = all)", id_width, true);
+    ImGui::InputScalar("##Space", ImGuiDataType_U64, &filter_space);
     ImGui::Checkbox("Group by instruction", &group_trace);
     if (ImGui::Checkbox("Record transactions", &record_trace))
         controller.set_trace_capture(record_trace,
                                      filter_op ? static_cast<uint32_t>(filter_op)
                                                : SRH_READ | SRH_WRITE);
     if (!record_trace)
-        ImGui::TextUnformatted("Recording is off; enable it to capture bus transactions.");
+        ImGui::TextWrapped("Recording is off; enable it to capture bus transactions.");
     if (ImGui::Button("Clear"))
         controller.clear_trace();
-    ImGui::SameLine();
+    layout::same_line_if_fits(ImGui::CalcTextSize("Dropped: 00000").x);
     ImGui::Text("Dropped: %llu", static_cast<unsigned long long>(snapshot->inspection->dropped));
     monitor_view.update(snapshot->inspection, {filter_op, filter_kind, filter_master, filter_space, group_trace});
     const auto &records = monitor_view.records();
     const auto &rows = monitor_view.rows();
-    if (ImGui::BeginTable("trace", 10,
-                          ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
+    if (ImGui::BeginTable("trace", 10, ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY |
+                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable)) {
         for (const char *name : {"Sequence / parent", "Time ns", "Master 0 tick", "Master", "Space", "Op",
                                  "Kind", "Address", "Data / status", "Responders"})
             ImGui::TableSetupColumn(name);

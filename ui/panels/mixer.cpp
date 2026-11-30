@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include "../theme.hpp"
 #include <srz80/imgui_input.hpp>
 #include <algorithm>
@@ -78,7 +79,8 @@ void App::mixer() {
         meter_states.clear();
         meter_generation = snapshot->generation;
     }
-    constexpr float source_width = 72.0f;
+    const float source_width = std::max(72.0f, layout::field_width("Pan -64"));
+    const float fader_width = std::max(52.0f, layout::field_width("150%"));
     const auto &sources = snapshot->audio_sources;
     float label_height = ImGui::GetTextLineHeight();
     for (const auto &source : sources) {
@@ -96,7 +98,7 @@ void App::mixer() {
     ImGui::BeginGroup();
     ImGui::PushID("master");
     bool master_changed =
-        ImGui::VSliderInt("##volume", ImVec2(52.0f, strip_height), &master, 0, 100, "%d%%");
+        srz80::gui::vertical_slider_int("##volume", ImVec2(fader_width, strip_height), &master, 0, 100, "%d%%");
     master_changed |= srz80::gui::reset_on_middle_click(master, 100);
     if (master_changed) {
         controller.set_audio_master_volume(static_cast<uint32_t>(std::clamp(master, 0, 100)));
@@ -126,7 +128,7 @@ void App::mixer() {
             bool muted = source.muted;
             int pan = source.pan;
             bool volume_changed =
-                ImGui::VSliderInt("##volume", ImVec2(52.0f, strip_height), &volume, 0, 150, "%d%%");
+                srz80::gui::vertical_slider_int("##volume", ImVec2(fader_width, strip_height), &volume, 0, 150, "%d%%");
             volume_changed |= srz80::gui::reset_on_middle_click(volume, 100);
             if (volume_changed) {
                 controller.set_audio_source_volume(source.id,
@@ -139,7 +141,7 @@ void App::mixer() {
                         strip_height, snapshot->paused() || source.muted);
             ImGui::SetNextItemWidth(source_width);
             bool pan_changed =
-                ImGui::SliderInt("##pan", &pan, -64, 63, "Pan %d", ImGuiSliderFlags_AlwaysClamp);
+                srz80::gui::slider_int("##pan", &pan, -64, 63, "Pan %d", ImGuiSliderFlags_AlwaysClamp);
             pan_changed |= srz80::gui::reset_on_middle_click(pan, 0);
             if (pan_changed) {
                 controller.set_audio_source_pan(source.id, pan, snapshot->generation);

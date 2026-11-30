@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <algorithm>
 #include <cctype>
 #include <srz80/imgui_input.hpp>
@@ -13,11 +14,12 @@ void App::inspector() {
         ImGui::End();
         return;
     }
-    auto cards = snapshot->inspection->cards;
+    const auto &cards = snapshot->inspection->cards;
     const char *label = "Select card";
-    for (auto &c : cards)
+    for (const auto &c : cards)
         if (c.id == selected)
             label = c.display_name().c_str();
+    layout::next_field_width(FLT_MAX, "Card");
     if (ImGui::BeginCombo("Card", label)) {
         for (const auto &c : cards) {
             auto name = c.display_name() + " #" + std::to_string(c.id);
@@ -80,7 +82,7 @@ void App::inspector() {
                 select_project_file_dialog(FileDialogAction::select_inspector_project_file,
                                           p.name, selected, static_cast<uint32_t>(index));
         } else if (p.kind == SRH_TEXT) {
-            ImGui::Text("%s: %s", p.name.c_str(), value.text);
+            ImGui::TextWrapped("%s: %s", p.name.c_str(), value.text);
         } else if (p.kind == SRH_FIXED) {
             double display = static_cast<double>(value.signed_value) / 1000.0;
             changed = ImGui::InputDouble(p.name.c_str(), &display, 0, 0, "%.3f");
@@ -113,8 +115,8 @@ void App::inspector() {
             }
         } else {
             if (p.base == 16) {
-                changed = srz80::gui::input_hexadecimal(p.name.c_str(), value.unsigned_value,
-                                                         p.bits);
+                layout::labeled_field(p.name.c_str(), layout::hex_width(p.bits));
+                changed = srz80::gui::input_hexadecimal("##value", value.unsigned_value, p.bits);
             } else {
                 changed = ImGui::InputScalar(p.name.c_str(), ImGuiDataType_U64,
                                              &value.unsigned_value);
@@ -177,7 +179,15 @@ void App::inspector() {
     for (const auto &indices : group_indices)
         max_rows = std::max(max_rows, static_cast<int>(indices.size()));
 
-    if (!groups.empty() && ImGui::BeginTable("cpu registers", static_cast<int>(groups.size()),
+    const bool inline_groups = ImGui::GetContentRegionAvail().x >=
+        static_cast<float>(groups.size()) * (layout::hex_width() + ImGui::GetFontSize() * 3);
+    if (!inline_groups) {
+        for (size_t group = 0; group < groups.size(); ++group) {
+            ImGui::SeparatorText(groups[group].c_str());
+            for (const auto index : group_indices[group])
+                draw_property(properties[index], index);
+        }
+    } else if (!groups.empty() && ImGui::BeginTable("cpu registers", static_cast<int>(groups.size()),
                           ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable)) {
         for (const auto &group : groups)
             ImGui::TableSetupColumn(group.c_str());

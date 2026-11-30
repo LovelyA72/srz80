@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include "../../third_party/imgui_memory_editor.h"
 #include <algorithm>
 #include <charconv>
@@ -110,12 +111,15 @@ void App::memory() {
         return;
     }
     const auto previous_space = space;
-    // Keep the inspector's navigation controls on one compact row. The byte
-    // table should remain the dominant part of this panel.
-    ImGui::SetNextItemWidth(170.0f);
+    const auto &spaces = snapshot->inspection->spaces;
+    const auto chosen = spaces.find(space);
+    const auto next_space = chosen != spaces.end() ? chosen : spaces.begin();
+    const char *space_name = next_space != spaces.end() ? next_space->second.name.c_str() : "No spaces";
+    const float panel_width = ImGui::GetContentRegionAvail().x;
+    const bool compact_details = panel_width < layout::field_width("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00") +
+                                              layout::field_width("Preview as: Uint64 LE");
+    layout::labeled_field("space", layout::field_width(space_name) + ImGui::GetFrameHeight());
     select_space("##memory_space");
-    ImGui::SameLine();
-    ImGui::TextDisabled("space");
     if (space != previous_space) {
         memory_has_selection = false;
         memory_drag_selecting = false;
@@ -124,16 +128,13 @@ void App::memory() {
         memory_editor.HighlightMin = memory_editor.HighlightMax = static_cast<size_t>(-1);
         memory_editor_selection = static_cast<size_t>(-1);
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("base");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(150.0f);
-    hex_input("##memory_base", memory_base);
-    ImGui::SameLine();
-    ImGui::TextDisabled("length");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(170.0f);
-    if (ImGui::SliderInt("##memory_length", &memory_length, 16, 4096))
+    const auto maximum = space ? snapshot->inspection->spaces.at(space).maximum : UINT64_MAX;
+    const auto address_maximum = std::max(maximum, memory_base);
+    const uint32_t bits = address_maximum <= 0xFFFF ? 16 : address_maximum <= 0xFFFFFFFF ? 32 : 64;
+    layout::labeled_field("base", layout::hex_width(), true);
+    srz80::gui::input_hexadecimal("##memory_base", memory_base, bits);
+    layout::labeled_field("length", layout::field_width("4096") + ImGui::GetFontSize() * 3, true);
+    if (srz80::gui::slider_int("##memory_length", &memory_length, 16, 4096))
         memory_cache_length = 0;
 
     auto selection_first = std::min(memory_selection_anchor, memory_selection_cursor);
@@ -200,7 +201,7 @@ void App::memory() {
     if (ImGui::Button("Copy"))
         copy_selection();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Paste"));
     ImGui::BeginDisabled(!editable);
     if (ImGui::Button("Paste")) {
         try {
@@ -209,10 +210,12 @@ void App::memory() {
             error = exception.what();
         }
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(45.0f);
+    const float byte_width = layout::hex_width(8);
+    const float fill_width = layout::button_width("Fill selection");
+    layout::same_line_if_fits(byte_width + ImGui::GetStyle().ItemSpacing.x + fill_width);
+    layout::next_field_width(byte_width);
     srz80::gui::input_hexadecimal("##fill_value", memory_fill_value);
-    ImGui::SameLine();
+    layout::same_line_if_fits(fill_width);
     ImGui::BeginDisabled(!selection_size);
     if (ImGui::Button("Fill selection")) {
         try {
@@ -223,13 +226,19 @@ void App::memory() {
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Clear selection"));
     if (ImGui::Button("Clear selection"))
         memory_has_selection = false;
 
     if (!editable) {
-        ImGui::SameLine();
+        layout::same_line_if_fits(ImGui::CalcTextSize("Pause to edit").x);
         ImGui::TextDisabled("Pause to edit");
+    }
+
+    if (space && compact_details) {
+        layout::same_line_if_fits(layout::button_width("Details"));
+        if (ImGui::Button("Details"))
+            ImGui::OpenPopup("Memory details");
     }
 
     const bool memory_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
@@ -285,11 +294,53 @@ void App::memory() {
             memory_editor.OptShowOptions = false;
             memory_editor.OptShowDataPreview = false;
 
+            const auto draw_details = [&] {
+                if (memory_editor.OptShowDataPreview) {
+                    ImGui::TextDisabled("PREVIEW");
+                    MemoryEditor::Sizes sizes;
+                    memory_editor.CalcSizes(sizes, memory_cache.size(), memory_base);
+                    memory_editor.DrawPreviewLine(sizes, memory_cache.data(), memory_cache.size(),
+                                                  memory_base);
+                    ImGui::Separator();
+                }
+
+                ImGui::TextDisabled("DISPLAY");
+                layout::next_field_width(FLT_MAX, "Columns");
+                if (srz80::gui::slider_int("Columns", &memory_editor.Cols, 4, 32))
+                    memory_editor.ContentsWidthChanged = true;
+                ImGui::Checkbox("Data preview", &memory_editor.OptShowDataPreview);
+                ImGui::Checkbox("HexII", &memory_editor.OptShowHexII);
+                if (ImGui::Checkbox("ASCII", &memory_editor.OptShowAscii))
+                    memory_editor.ContentsWidthChanged = true;
+                ImGui::Checkbox("Dim zeroes", &memory_editor.OptGreyOutZeroes);
+                ImGui::Checkbox("Uppercase hex", &memory_editor.OptUpperCaseHex);
+
+                ImGui::Separator();
+                ImGui::TextDisabled("NAVIGATION");
+                ImGui::TextWrapped("Range %llX..%llX",
+                            static_cast<unsigned long long>(memory_base),
+                            static_cast<unsigned long long>(memory_base + memory_cache.size() - 1));
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::InputTextWithHint("##memory-goto", "Go to address",
+                                             memory_editor.AddrInputBuf,
+                                             IM_ARRAYSIZE(memory_editor.AddrInputBuf),
+                                             ImGuiInputTextFlags_CharsHexadecimal |
+                                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    uint64_t address = 0;
+                    const auto *begin = memory_editor.AddrInputBuf;
+                    const auto *end = begin + std::strlen(begin);
+                    const auto converted = std::from_chars(begin, end, address, 16);
+                    if (converted.ec == std::errc{} && converted.ptr == end && address >= memory_base)
+                        memory_editor.GotoAddr = static_cast<size_t>(address - memory_base);
+                }
+            };
+
             if (ImGui::BeginTable("memory-inspector-layout", 2,
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
                                   ImVec2(0.0f, -FLT_MIN))) {
                 ImGui::TableSetupColumn("Memory", ImGuiTableColumnFlags_WidthStretch, 4.0f);
-                ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch |
+                    (compact_details ? ImGuiTableColumnFlags_Disabled : 0), 1.0f);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 memory_editor.DrawContents(memory_cache.data(), memory_cache.size(), memory_base);
@@ -323,52 +374,25 @@ void App::memory() {
                 memory_editor.OptShowOptions = show_options;
                 memory_editor.OptShowDataPreview = show_preview;
 
-                ImGui::TableNextColumn();
-                ImGui::BeginChild("memory-details", ImVec2(0.0f, -FLT_MIN), false);
-                if (memory_editor.OptShowDataPreview) {
-                    ImGui::TextDisabled("PREVIEW");
-                    MemoryEditor::Sizes sizes;
-                    memory_editor.CalcSizes(sizes, memory_cache.size(), memory_base);
-                    memory_editor.DrawPreviewLine(sizes, memory_cache.data(), memory_cache.size(),
-                                                  memory_base);
-                    ImGui::Separator();
+                if (!compact_details && ImGui::TableNextColumn()) {
+                    const bool visible = ImGui::BeginChild("memory-details", ImVec2(0.0f, -FLT_MIN));
+                    if (visible)
+                        draw_details();
+                    ImGui::EndChild();
                 }
-
-                ImGui::TextDisabled("DISPLAY");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::SliderInt("Columns", &memory_editor.Cols, 4, 32))
-                    memory_editor.ContentsWidthChanged = true;
-                ImGui::Checkbox("Data preview", &memory_editor.OptShowDataPreview);
-                ImGui::Checkbox("HexII", &memory_editor.OptShowHexII);
-                if (ImGui::Checkbox("ASCII", &memory_editor.OptShowAscii))
-                    memory_editor.ContentsWidthChanged = true;
-                ImGui::Checkbox("Dim zeroes", &memory_editor.OptGreyOutZeroes);
-                ImGui::Checkbox("Uppercase hex", &memory_editor.OptUpperCaseHex);
-
-                ImGui::Separator();
-                ImGui::TextDisabled("NAVIGATION");
-                ImGui::Text("Range %llX..%llX",
-                            static_cast<unsigned long long>(memory_base),
-                            static_cast<unsigned long long>(memory_base + memory_cache.size() - 1));
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::InputTextWithHint("##memory-goto", "Go to address",
-                                             memory_editor.AddrInputBuf,
-                                             IM_ARRAYSIZE(memory_editor.AddrInputBuf),
-                                             ImGuiInputTextFlags_CharsHexadecimal |
-                                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    uint64_t address = 0;
-                    const auto *begin = memory_editor.AddrInputBuf;
-                    const auto *end = begin + std::strlen(begin);
-                    const auto converted = std::from_chars(begin, end, address, 16);
-                    if (converted.ec == std::errc{} && converted.ptr == end && address >= memory_base)
-                        memory_editor.GotoAddr = static_cast<size_t>(address - memory_base);
-                }
-
-                ImGui::EndChild();
                 ImGui::EndTable();
             } else {
                 memory_editor.OptShowOptions = show_options;
                 memory_editor.OptShowDataPreview = show_preview;
+            }
+
+            if (compact_details && ImGui::IsPopupOpen("Memory details")) {
+                layout::set_next_form_size(std::max(layout::hex_width(), layout::field_width("Preview as: Uint64 LE")),
+                                           ImGui::GetFrameHeightWithSpacing() * 12);
+                if (ImGui::BeginPopup("Memory details", ImGuiWindowFlags_NoSavedSettings)) {
+                    draw_details();
+                    ImGui::EndPopup();
+                }
             }
 
             memory_editor_columns = memory_editor.Cols;

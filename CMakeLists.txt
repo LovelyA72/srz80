@@ -129,6 +129,7 @@ if(SRZ80_BUILD_GUI)
     ui/main.cpp
     ui/gui.cpp
     ui/theme.cpp
+    ui/workspace_layout.cpp
     ui/host_input.cpp
     ui/video_shader.cpp
     ui/rack_thumbnail.cpp

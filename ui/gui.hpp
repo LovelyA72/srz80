@@ -202,6 +202,7 @@ class App {
     std::vector<SDL_GPUTexture *> video_shader_textures;
     std::vector<SDL_GPUSampler *> video_shader_samplers;
     float ui_scale = 1.0f;
+    bool ui_style_pending = false;
     std::string ui_theme = "Dark Red";
     std::string ui_font_path;
     int ui_font_size = 18;
@@ -306,7 +307,11 @@ class App {
     void begin_layout_import(std::filesystem::path path);
     void begin_layout_export(std::filesystem::path path);
     void poll_layout_file_operation(bool finish = false);
-    void advance_layout_import();
+    bool layout_busy() const;
+    void switch_workspace(bool compact);
+    void advance_layout_change();
+    void apply_pending_layout();
+    void reopen_layout_windows();
     void reset_layout();
     void restore_tool_config();
     void sync_window_states();
@@ -403,7 +408,12 @@ class App {
     std::future<LayoutFileResult> layout_file_operation;
     std::string pending_layout_import;
     std::vector<bool *> layout_windows_to_reopen;
-    int layout_import_step = 0;
+    enum class LayoutChange { idle, hide, settle, apply, reopen };
+    LayoutChange layout_change = LayoutChange::idle;
+    std::optional<bool> pending_workspace;
+    bool compact_workspace = false;
+    bool compact_sidebar = true;
+    ImGuiID compact_workspace_dock = 0;
     bool layout_dialog_pending = false;
     bool layout_initialized = false;
 

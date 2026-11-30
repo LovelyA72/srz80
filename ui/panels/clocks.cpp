@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <algorithm>
 #include <string>
 
@@ -94,7 +95,7 @@ void App::clocks() {
     // A dedicated Stop sits directly beside Run/Pause.  It is not the same as
     // Cold Reset: it stops the run loop, performs a cold reset, and rewinds
     // the simulated clock to zero.
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Stop"));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.58f, 0.15f, 0.17f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.65f, 0.20f, 0.23f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.87f, 0.24f, 0.28f, 1.0f));
@@ -107,12 +108,12 @@ void App::clocks() {
         ImGui::SetTooltip(
             "Stops the rack, cold resets it, and sets time back to zero");
 
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Cold Reset"));
     if (ImGui::Button("Cold Reset")) {
         host_input.release(window, controller);
         pending_runtime_command = controller.request_reset(true);
     }
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Hot Reset"));
     if (ImGui::Button("Hot Reset")) {
         host_input.release(window, controller);
         pending_runtime_command = controller.request_reset(false);
@@ -123,18 +124,22 @@ void App::clocks() {
                        : snapshot->time_mode == UiTimeMode::fixed
                            ? "Fixed"
                            : "System (nondeterministic)";
-    ImGui::TextDisabled("%s  ·  %.2f sec  ·  %s", snapshot->stop_reason.c_str(),
-                       static_cast<double>(snapshot->now) / 1000000000.0, mode);
-    if (ImGui::IsItemHovered() && snapshot->stop_reason.size() > 24)
-        ImGui::SetTooltip("%s", snapshot->stop_reason.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s  ·  %.2f sec  ·  %s", snapshot->stop_reason.c_str(),
+                      static_cast<double>(snapshot->now) / 1000000000.0, mode);
+    ImGui::PopStyleColor();
 
     if (pending_runtime_command > snapshot->command_ack_seq)
         ImGui::TextDisabled("Applying control change...");
 
     ImGui::SeparatorText("Simulation load");
     const float load = static_cast<float>(snapshot->simulation_load_percent) / 100.0f;
-    ImGui::ProgressBar(load, ImVec2(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("100%").x, 0), "");
-    ImGui::SameLine();
+    const auto percent_text = std::to_string(snapshot->simulation_load_percent) + "%";
+    const auto percent_width = ImGui::CalcTextSize(percent_text.c_str()).x;
+    const float bar_space = ImGui::GetContentRegionAvail().x - percent_width -
+                            ImGui::GetStyle().ItemSpacing.x;
+    ImGui::ProgressBar(load, ImVec2(bar_space >= ImGui::GetFrameHeight() ? bar_space : -FLT_MIN, 0), "");
+    layout::same_line_if_fits(percent_width);
     if (snapshot->simulation_load_percent > 100)
         ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1.0f), "%u%%",
                            snapshot->simulation_load_percent);
@@ -147,11 +152,13 @@ void App::clocks() {
     if (snapshot->simulation_load_percent > 100)
         ImGui::TextDisabled("Behind real time");
 
-    ImGui::TextDisabled("Queue: %llu  Last command: %.2f ms  Slice: %.2f ms",
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Queue: %llu  Last command: %.2f ms  Slice: %.2f ms",
         static_cast<unsigned long long>(snapshot->command_queue_depth),
         snapshot->command_latency_us / 1000.0, snapshot->slice_wall_us / 1000.0);
-    ImGui::TextDisabled("Snapshot copy: %.2f ms  Discarded catch-up: %.3f s",
+    ImGui::TextWrapped("Snapshot copy: %.2f ms  Discarded catch-up: %.3f s",
         snapshot->snapshot_copy_us / 1000.0, snapshot->discarded_wall_ns / 1e9);
+    ImGui::PopStyleColor();
 
     // Keep external-clock stopping away from the machine Run/Stop controls.
     ImGui::SeparatorText("External clocks");
@@ -171,9 +178,13 @@ void App::clocks() {
         auto c = snapshot->clocks[i];
         ImGui::SeparatorText(("Master clock " + std::to_string(i)).c_str());
         int hz = static_cast<int>(project_session.pending_clock(i).value_or(c.hz));
-        ImGui::SetNextItemWidth(150);
+        const float step_width = ImGui::GetFrameHeight() * 2 + ImGui::GetStyle().ItemInnerSpacing.x * 2;
+        const float text_width = layout::field_width("50000000");
+        const bool show_steps = ImGui::GetContentRegionAvail().x >= text_width + step_width +
+                                layout::field_width("Hz");
+        layout::next_field_width(text_width + (show_steps ? step_width : 0), "Hz");
         ImGui::BeginDisabled(project_session.busy());
-        if (ImGui::InputInt("Hz", &hz)) {
+        if (ImGui::InputInt("Hz", &hz, show_steps ? 1 : 0)) {
             const auto requested = static_cast<uint32_t>(std::clamp(hz, 0, 50000000));
             ProjectSession::Action action;
             action.kind = ProjectSession::ActionKind::clock;
@@ -184,7 +195,7 @@ void App::clocks() {
         }
         ImGui::EndDisabled();
         if (project_session.pending_clock(i)) ImGui::TextDisabled("Applying clock change…");
-        ImGui::Text("%s | ticks: %llu", c.hz ? "Running" : "DC",
+        ImGui::TextWrapped("%s | ticks: %llu", c.hz ? "Running" : "DC",
                     static_cast<unsigned long long>(c.ticks));
         ImGui::BeginDisabled(snapshot->paused() || c.hz != 0);
         if (ImGui::Button("Step one tick"))

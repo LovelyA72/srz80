@@ -1,9 +1,10 @@
 #include "gui.hpp"
+#include "layout.hpp"
 #include "theme.hpp"
-#include "text_codec.hpp"
 #include <thread>
 #include <boundary.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -73,7 +74,8 @@ std::optional<SrzAudioResampling> audio_resampling_value(std::string_view name) 
 }
 
 void App::hex_input(const char *label, uint64_t &value) {
-    srz80::gui::input_hexadecimal(label, value);
+    layout::labeled_field(label, layout::hex_width());
+    srz80::gui::input_hexadecimal((std::string("##") + label).c_str(), value);
 }
 
 srz80::Handle App::find_space(const std::string &name) const {
@@ -131,13 +133,8 @@ App::~App() {
     project_session.shutdown();
     stop_audio();
     poll_layout_file_operation(true);
-    if (!pending_layout_import.empty()) {
-        ImGui::ClearIniSettings();
-        ImGui::LoadIniSettingsFromMemory(pending_layout_import.data(),
-                                         pending_layout_import.size());
-        pending_layout_import.clear();
-        layout_initialized = true;
-    }
+    apply_pending_layout();
+    reopen_layout_windows();
     save_layout_to_config();
     save_config();
     if (welcome_banner) SDL_DestroyTexture(welcome_banner);
@@ -396,49 +393,6 @@ void App::select_space(const char *label) {
     combo_space(label, space);
 }
 
-void App::layout() {
-    auto dock = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
-    if (!layout_initialized) {
-        layout_initialized = true;
-        if (!ImGui::DockBuilderGetNode(dock)->IsSplitNode()) {
-            ImGui::DockBuilderRemoveNode(dock);
-            ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
-            ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
-            auto workspace = dock;
-            auto left = ImGui::DockBuilderSplitNode(workspace, ImGuiDir_Left, 0.19f, nullptr,
-                                                    &workspace);
-            auto rack_info =
-                ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.19f, nullptr, &left);
-            auto clocks =
-                ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.63f, nullptr, &left);
-            ImGui::DockBuilderDockWindow("Rack", left);
-            ImGui::DockBuilderDockWindow("Project files", left);
-            ImGui::DockBuilderDockWindow("Clock Control", clocks);
-            ImGui::DockBuilderDockWindow("Rack Info", rack_info);
-
-            auto bottom = ImGui::DockBuilderSplitNode(workspace, ImGuiDir_Down, 0.30f, nullptr,
-                                                       &workspace);
-            auto inspectors = ImGui::DockBuilderSplitNode(workspace, ImGuiDir_Right, 0.20f,
-                                                           nullptr, &workspace);
-            auto memory_buses = ImGui::DockBuilderSplitNode(inspectors, ImGuiDir_Down, 0.50f,
-                                                            nullptr, &inspectors);
-            auto breakpoint_panel = ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.20f,
-                                                                 nullptr, &bottom);
-            ImGui::DockBuilderDockWindow("Device inspector", inspectors);
-            ImGui::DockBuilderDockWindow("Memory buses", memory_buses);
-            ImGui::DockBuilderDockWindow("Memory inspector", workspace);
-            ImGui::DockBuilderDockWindow("Bus monitor", bottom);
-            ImGui::DockBuilderDockWindow("Log", bottom);
-            ImGui::DockBuilderDockWindow("Breakpoints", breakpoint_panel);
-            ImGui::DockBuilderDockWindow("Console", bottom);
-            ImGui::DockBuilderDockWindow("Mixer", bottom);
-            ImGui::DockBuilderDockWindow("Disassembly", workspace);
-            ImGui::DockBuilderDockWindow("Video", workspace);
-            ImGui::DockBuilderFinish(dock);
-        }
-    }
-}
-
 void App::restore_tool_config() {
     for (const auto &entry : tool_config_entries)
         if (entry.set)
@@ -450,9 +404,8 @@ void App::load_config() {
     controller.config_load();
     snapshot = controller.snapshot();
     ui_theme = controller.config_get("ui.theme", "Dark Red");
-    if (!apply_ui_theme(ui_theme)) {
+    if (!has_ui_theme(ui_theme)) {
         ui_theme = "Dark Red";
-        apply_ui_theme(ui_theme);
     }
     last_project_directory = controller.config_get("ui.last_project_directory", "");
     last_projects_directory = controller.config_get("ui.last_projects_directory", "");
@@ -641,6 +594,8 @@ void App::load_config() {
     } catch (...) {
         ui_scale = 1.0f;
     }
+    if (!std::isfinite(ui_scale))
+        ui_scale = 1.0f;
     ui_scale = std::clamp(ui_scale, 0.5f, 3.0f);
     ui_font_path = controller.config_get("ui.font_path", "");
     try {
@@ -664,29 +619,18 @@ void App::load_config() {
     console_max_lines = std::clamp(console_max_lines, 1, 1000000);
 }
 
-void App::load_layout_from_config() {
-    const auto encoded = controller.config_get("imgui");
-    if (!encoded.empty()) {
-        const auto text = base64_decode(encoded);
-        if (!text.empty()) {
-            ImGui::LoadIniSettingsFromMemory(text.c_str(), static_cast<size_t>(text.size()));
-            layout_initialized = true;
-        }
-    }
-}
-
 void App::apply_video_settings() {
     if (renderer)
         SDL_SetRenderVSync(renderer, video_vsync ? 1 : 0);
 }
 
 void App::apply_ui_settings() {
-    if (!apply_ui_theme(ui_theme)) {
+    ui_style_pending = false;
+    if (!apply_ui_theme(ui_theme, ui_scale)) {
         ui_theme = "Dark Red";
-        apply_ui_theme(ui_theme);
+        apply_ui_theme(ui_theme, ui_scale);
     }
     auto &io = ImGui::GetIO();
-    io.FontGlobalScale = ui_scale;
     const auto editor_font_file = preferred_font_path(editor_font_path, base);
     const auto ui_font_file = preferred_font_path(ui_font_path, base);
 
@@ -954,9 +898,10 @@ void App::register_app_config() {
                  },
                  [](void *context, const char *value) -> SrhStatus {
                      auto *app = static_cast<App *>(context);
-                     if (!value || !apply_ui_theme(value))
+                     if (!value || !has_ui_theme(value))
                          return SRH_INVALID;
                      app->ui_theme = value;
+                     app->ui_style_pending = true;
                      return SRH_OK;
                  }, ui_theme_names().c_str());
 
@@ -999,8 +944,10 @@ void App::register_app_config() {
                      } catch (...) {
                          parsed = 1.0f;
                      }
+                     if (!std::isfinite(parsed))
+                         return SRH_INVALID;
                      app->ui_scale = std::clamp(parsed, 0.5f, 3.0f);
-                     app->apply_ui_settings();
+                     app->ui_style_pending = true;
                      return SRH_OK;
                  });
 
@@ -1256,7 +1203,7 @@ void App::register_app_config() {
                   },
                   [](void *, const char *) -> SrhStatus { return SRH_INVALID; });
 
-    register_one("video.scale", "Video scale",
+    register_one("video.scale", "Emulated video scale",
                  "Draw video at 0.5x to 4x its native size",
                  Srh_CONFIG_FLOAT, "1",
                  [](void *context, char *value, uint32_t capacity) -> SrhStatus {
@@ -1730,6 +1677,8 @@ void App::post_config_if_changed(const std::string &key, const std::string &valu
 }
 
 void App::sync_window_states() {
+    if (!layout_windows_to_reopen.empty())
+        return;
     post_config_if_changed("ui.show_rack", show_rack ? "1" : "0");
     post_config_if_changed("ui.show_rack_info", show_rack_info ? "1" : "0");
     post_config_if_changed("ui.show_memory_buses", show_memory_buses ? "1" : "0");
@@ -1888,16 +1837,6 @@ void App::save_config() {
     controller.config_save();
 }
 
-void App::save_layout_to_config() {
-    size_t size = 0;
-    const char *memory = ImGui::SaveIniSettingsToMemory(&size);
-    if (memory && size) {
-        const auto encoded = base64_encode(std::string(memory, size));
-        posted_config["imgui"] = encoded;
-        controller.config_set("imgui", encoded);
-    }
-}
-
 void App::invalidate_disassembly_cache() {
     // The disassembly window is decoded lazily around the current view.  Clear
     // it so the next frame re-decodes from the current anchor (PC when
@@ -1942,7 +1881,7 @@ void App::draw(bool draw_when_hidden) {
     }
     process_file_dialog_results();
     poll_layout_file_operation();
-    advance_layout_import();
+    advance_layout_change();
     poll_project_operation();
     poll_card_types();
     if (window) {
@@ -1998,9 +1937,10 @@ void App::draw(bool draw_when_hidden) {
     about();
     if (show_settings)
         settings();
-    if (show_rack)
+    const bool sidebar_visible = !compact_workspace || compact_sidebar;
+    if (show_rack && sidebar_visible)
         rack();
-    if (show_rack_info)
+    if (show_rack_info && sidebar_visible)
         rack_info();
     if (show_memory_buses)
         memory_buses();
@@ -2026,7 +1966,7 @@ void App::draw(bool draw_when_hidden) {
         oscilloscope();
     if (show_log)
         log();
-    if (show_project_files)
+    if (show_project_files && sidebar_visible)
         project_files();
     if (show_text_editor)
         text_editor();

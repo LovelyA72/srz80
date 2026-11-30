@@ -1,5 +1,7 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include "../card_configuration.hpp"
+#include <srz80/imgui_input.hpp>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <chrono>
@@ -69,18 +71,12 @@ const ImU32 invalid_swatch = IM_COL32(0x66, 0x66, 0x66, 255);
 } // namespace
 
 bool App::file_input(const char *id, const char *label, char *path, size_t capacity) {
-    const auto &style = ImGui::GetStyle();
-    const float button_width = ImGui::CalcTextSize("...").x + style.FramePadding.x * 2;
-    const float input_width = std::max(1.0f, ImGui::CalcItemWidth() - button_width - style.ItemSpacing.x);
-    ImGui::SetNextItemWidth(input_width);
+    layout::path_field(label, "...");
     const std::string input_id = std::string("##") + id;
     ImGui::InputText(input_id.c_str(), path, capacity);
     note_text_input(path, capacity);
-    ImGui::SameLine();
-    const bool browse = ImGui::Button((std::string("...##") + id).c_str());
-    ImGui::SameLine();
-    ImGui::TextUnformatted(label);
-    return browse;
+    layout::same_line_if_fits(layout::button_width("..."));
+    return ImGui::Button((std::string("...##") + id).c_str());
 }
 
 void App::poll_card_types() {
@@ -128,7 +124,11 @@ void App::rack() {
     if (!error.empty())
         ImGui::TextWrapped("%s", error.c_str());
 
-    if (ImGui::Button("Add card..."))
+    const float rack_width = ImGui::GetContentRegionAvail().x;
+    const char *add_label = rack_width >= layout::button_width("Add card...") ? "Add card...###add-card"
+                          : rack_width >= layout::button_width("Add card") ? "Add card###add-card"
+                                                                          : "Add###add-card";
+    if (ImGui::Button(add_label))
         show_add_card = true;
     ImGui::Separator();
 
@@ -175,6 +175,10 @@ void App::rack() {
     };
     std::optional<PendingMove> pending_move;
     const bool can_reorder = !project_session.busy();
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float info_width = layout::button_width("INFO");
+    const float remove_width = layout::button_width("Remove");
+    const float actions_width = info_width + remove_width + spacing * 2;
     for (const auto &card : cards) {
         const auto display_name = card_display_name(card, card_types);
         const bool invalid = !card.load_error.empty();
@@ -189,7 +193,9 @@ void App::rack() {
         char label[512];
         std::snprintf(label, sizeof(label), "%s   ID %llu   Priority %d",
                       display_name.c_str(), static_cast<unsigned long long>(card.id), card.priority);
-        const float selectable_width = std::max(80.0f, ImGui::GetContentRegionAvail().x - 112.0f);
+        const float available = ImGui::GetContentRegionAvail().x;
+        const bool actions_beside = available - actions_width >= ImGui::GetFontSize() * 3;
+        const float selectable_width = std::max(1.0f, available - (actions_beside ? actions_width : 0));
         if (invalid)
             ImGui::PushStyleColor(ImGuiCol_Text, invalid_text);
         const bool select_card = ImGui::Selectable(label, selected == card.id, 0, ImVec2(selectable_width, 0));
@@ -197,8 +203,12 @@ void App::rack() {
             ImGui::PopStyleColor();
         if (select_card)
             selected = card.id;
-        if (!can_reorder && ImGui::IsItemHovered())
-            ImGui::SetTooltip("Wait for the project change to finish");
+        if (ImGui::IsItemHovered()) {
+            if (!can_reorder)
+                ImGui::SetTooltip("Wait for the project change to finish");
+            else if (ImGui::CalcTextSize(label).x > selectable_width)
+                ImGui::SetTooltip("%s", label);
+        }
         if (can_reorder && ImGui::BeginDragDropSource()) {
             const Handle payload = card.id;
             ImGui::SetDragDropPayload("SRZ80_RACK_CARD", &payload, sizeof(payload));
@@ -216,7 +226,8 @@ void App::rack() {
             }
             ImGui::EndDragDropTarget();
         }
-        ImGui::SameLine();
+        if (actions_beside)
+            ImGui::SameLine();
         ImGui::BeginDisabled(!info_editable);
         if (ImGui::SmallButton("INFO")) {
             open_card_info(card.id);
@@ -227,7 +238,7 @@ void App::rack() {
         else if (info_editable && invalid && ImGui::IsItemHovered())
             ImGui::SetTooltip("Open Card info and fix the saved settings");
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        layout::same_line_if_fits(remove_width);
         if (ImGui::SmallButton("Remove"))
             remove_card(card.id);
         if (invalid) {
@@ -274,14 +285,14 @@ void App::rack() {
             // Parked cards stay muted. An invalid one shows the neutral swatch.
             color_swatch(invalid ? invalid_swatch : card_color, !invalid);
             ImGui::SameLine();
-            if (invalid)
-                ImGui::TextColored(invalid_text, "%s", label);
-            else
-                ImGui::TextDisabled("%s", label);
-            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, invalid ? invalid_text :
+                                  ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", label);
+            ImGui::PopStyleColor();
+            layout::same_line_if_fits(layout::button_width("Plug back"));
             if (ImGui::SmallButton("Plug back"))
                 removed_action = std::make_pair(RemovedAction::plug, id);
-            ImGui::SameLine();
+            layout::same_line_if_fits(layout::button_width("Put away"));
             if (ImGui::SmallButton("Put away"))
                 removed_action = std::make_pair(RemovedAction::put_away, id);
             if (invalid) {
@@ -339,7 +350,9 @@ void App::log() {
 void App::add_card_modal() {
     if (show_add_card && !ImGui::IsPopupOpen("Add card"))
         ImGui::OpenPopup("Add card");
-    if (ImGui::BeginPopupModal("Add card", &show_add_card, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::IsPopupOpen("Add card"))
+        layout::set_next_form_size(490, 540 * ImGui::GetStyle().FontScaleMain);
+    if (ImGui::BeginPopupModal("Add card", &show_add_card)) {
         if (!error.empty())
             ImGui::TextWrapped("%s", error.c_str());
         if (!snapshot) {
@@ -387,6 +400,8 @@ void App::add_card_modal() {
             add_type_seen = add_type;
         }
         const auto &type = card_types[static_cast<size_t>(add_type)];
+        ImGui::BeginChild("card-fields", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()));
+        layout::next_field_width(FLT_MAX, "Type");
         if (ImGui::BeginCombo("Type", type.name.c_str())) {
             std::string category;
             for (size_t i = 0; i < card_types.size(); ++i) {
@@ -408,7 +423,7 @@ void App::add_card_modal() {
             ImGui::EndCombo();
         }
         if (!type.description.empty())
-            ImGui::TextDisabled("%s", type.description.c_str());
+            ImGui::TextWrapped("%s", type.description.c_str());
         select_space("Space");
         if (type.flags & SRH_CARD_REQUIRES_IO_SPACE)
             combo_space("I/O space", add_io_space);
@@ -441,9 +456,11 @@ void App::add_card_modal() {
             ImGui::EndDisabled();
         }
         if (type.flags & SRH_CARD_SHOW_CLOCK)
-            ImGui::SliderInt("Clock", &add_clock, 0, 2);
+            srz80::gui::slider_int("Clock", &add_clock, 0, 2);
         ImGui::TextUnformatted("Other configuration (JSON)");
-        ImGui::InputTextMultiline("##add_card_config", &add_config, ImVec2(420, 140));
+        ImGui::InputTextMultiline("##add_card_config", &add_config,
+                                  ImVec2(-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 6));
+        ImGui::EndChild();
         ImGui::BeginDisabled(!space || project_session.busy());
         if (ImGui::Button("Insert")) {
             try {
@@ -592,8 +609,8 @@ void App::card_info_modal() {
     }
     if (!ImGui::IsPopupOpen("Card info"))
         ImGui::OpenPopup("Card info");
-    if (!ImGui::BeginPopupModal("Card info", &show_card_info,
-                                ImGuiWindowFlags_AlwaysAutoResize))
+    layout::set_next_form_size(490, 540 * ImGui::GetStyle().FontScaleMain);
+    if (!ImGui::BeginPopupModal("Card info", &show_card_info))
         return;
 
     auto cards = snapshot->inspection->cards;
@@ -606,6 +623,7 @@ void App::card_info_modal() {
                                                   return type.id == card->type;
                                               });
     const bool has_images = !info_rom_paths.empty();
+    ImGui::BeginChild("card-fields", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()));
     if (card != cards.end()) {
         const auto &original_name = card_type != card_types.end() ? card_type->name : card->type;
         ImGui::Text("%s card", original_name.c_str());
@@ -622,7 +640,9 @@ void App::card_info_modal() {
 
     if (!error.empty())
         ImGui::TextWrapped("%s", error.c_str());
-    ImGui::InputText("Friendly name", info_name, sizeof(info_name));
+    ImGui::TextUnformatted("Friendly name");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##Friendly name", info_name, sizeof(info_name));
     combo_space("Space", info_space, false);
     if (card_type != card_types.end()) {
         if (card_type->flags & SRH_CARD_REQUIRES_IO_SPACE)
@@ -636,7 +656,7 @@ void App::card_info_modal() {
     ImGui::InputScalar("Size", ImGuiDataType_U64, &info_size);
     hex_input("Reset vector", info_reset_vector);
     ImGui::InputInt("Priority", &info_priority);
-    ImGui::SliderInt("Clock", &info_clock, 0, 2);
+    srz80::gui::slider_int("Clock", &info_clock, 0, 2);
     if (has_images) {
         for (uint32_t image = 0; image < info_rom_paths.size(); ++image) {
             char id[32];
@@ -660,7 +680,9 @@ void App::card_info_modal() {
         ImGui::EndDisabled();
     }
     ImGui::TextUnformatted("Other configuration (JSON)");
-    ImGui::InputTextMultiline("##card_config", info_config, sizeof(info_config), ImVec2(420, 100));
+    ImGui::InputTextMultiline("##card_config", info_config, sizeof(info_config),
+                              ImVec2(-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 5));
+    ImGui::EndChild();
     note_text_input(info_config, sizeof(info_config));
     ImGui::TextDisabled("Applying configuration rebuilds and resets the rack.");
 

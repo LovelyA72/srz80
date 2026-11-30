@@ -228,6 +228,8 @@ int main(int argc, char **argv) {
             }
             // The simulation thread runs independently.  The UI thread only
             // presents the newest published snapshot and never advances Core.
+            if (app.ui_style_pending)
+                app.apply_ui_settings();
             ImGui_ImplSDLRenderer3_NewFrame();
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();

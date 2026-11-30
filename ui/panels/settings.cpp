@@ -1,6 +1,7 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include "../theme.hpp"
-#include <fstream>
+#include <srz80/imgui_input.hpp>
 #include <imgui_internal.h>
 #include <iterator>
 #include <algorithm>
@@ -89,8 +90,8 @@ bool render_entry(App *app, const SettingsEntry &entry) {
         const int maximum = video_buffer ? 5 : input_volume ? 200 : 100;
         if (percentage || video_buffer)
             value = std::clamp(value, 0, maximum);
-        const bool edited = percentage ? ImGui::SliderInt("##value", &value, 0, maximum, "%d%%")
-                          : video_buffer ? ImGui::SliderInt("##value", &value, 0, maximum)
+        const bool edited = percentage ? srz80::gui::slider_int("##value", &value, 0, maximum, "%d%%")
+                          : video_buffer ? srz80::gui::slider_int("##value", &value, 0, maximum)
                                          : ImGui::InputInt("##value", &value);
         if (edited) {
             if (entry.name == "audio.input_channels") value = std::clamp(value, 1, 8);
@@ -125,7 +126,7 @@ bool render_entry(App *app, const SettingsEntry &entry) {
         if (video_scale)
             value = std::clamp(value, 0.5f, 4.0f);
         const bool edited = video_scale
-                                ? ImGui::SliderFloat("##value", &value, 0.5f, 4.0f, "%.1fx")
+                                ? srz80::gui::slider_float("##value", &value, 0.5f, 4.0f, "%.1fx")
                                 : ImGui::InputFloat("##value", &value, 0.0f, 0.0f, "%g");
         if (edited) {
             char buffer[64];
@@ -180,15 +181,12 @@ bool render_entry(App *app, const SettingsEntry &entry) {
         std::snprintf(buffer.data(), buffer.size(), "%s", current.c_str());
         bool edited = false;
         if (entry.name == "video.shader_path") {
-            const float buttons_width = ImGui::CalcTextSize("Browse...").x +
-                                        ImGui::CalcTextSize("Reload").x +
-                                        ImGui::GetStyle().FramePadding.x * 4 +
-                                        ImGui::GetStyle().ItemSpacing.x * 2;
-            ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons_width));
+            layout::path_field(nullptr, "Browse...", layout::button_width("Reload") +
+                               ImGui::GetStyle().ItemSpacing.x);
             edited = ImGui::InputText("##value", buffer.data(), buffer.size());
-            ImGui::SameLine();
+            layout::same_line_if_fits(layout::button_width("Browse..."));
             if (ImGui::Button("Browse...")) app->select_video_shader_file_dialog();
-            ImGui::SameLine();
+            layout::same_line_if_fits(layout::button_width("Reload"));
             ImGui::BeginDisabled(app->video_shader_path.empty());
             if (ImGui::Button("Reload")) {
                 app->video_shader_loaded_path.clear();
@@ -266,138 +264,14 @@ void App::discard_settings_draft() {
     settings_dirty = false;
 }
 
-void App::begin_layout_import(std::filesystem::path path) {
-    layout_file_operation = std::async(std::launch::async, [path = std::move(path)] {
-        LayoutFileResult result;
-        result.action = FileDialogAction::import_layout;
-        try {
-            std::ifstream input(path, std::ios::binary);
-            if (!input)
-                throw std::runtime_error("Could not open " + path.string());
-            input.seekg(0, std::ios::end);
-            const auto size = input.tellg();
-            if (size <= 0 || size > 16 * 1024 * 1024)
-                throw std::runtime_error("Layout file must be between 1 byte and 16 MiB");
-            result.data.resize(static_cast<size_t>(size));
-            input.seekg(0, std::ios::beg);
-            if (!input.read(result.data.data(), static_cast<std::streamsize>(result.data.size())))
-                throw std::runtime_error("Could not read " + path.string());
-        } catch (const std::exception &exception) {
-            result.error = exception.what();
-        }
-        return result;
-    });
-}
-
-void App::begin_layout_export(std::filesystem::path path) {
-    size_t size = 0;
-    const char *memory = ImGui::SaveIniSettingsToMemory(&size);
-    std::string data = memory && size ? std::string(memory, size) : std::string();
-    layout_file_operation = std::async(
-        std::launch::async, [path = std::move(path), data = std::move(data)] {
-            LayoutFileResult result;
-            result.action = FileDialogAction::export_layout;
-            try {
-                std::ofstream output(path, std::ios::binary | std::ios::trunc);
-                if (!output || !output.write(data.data(), static_cast<std::streamsize>(data.size())))
-                    throw std::runtime_error("Could not write " + path.string());
-            } catch (const std::exception &exception) {
-                result.error = exception.what();
-            }
-            return result;
-        });
-}
-
-void App::poll_layout_file_operation(bool finish) {
-    if (!layout_file_operation.valid())
-        return;
-    if (!finish && layout_file_operation.wait_for(std::chrono::seconds(0)) !=
-                       std::future_status::ready)
-        return;
-    auto result = layout_file_operation.get();
-    if (!result.error.empty()) {
-        if (finish)
-            controller.log_message("[ui] Layout operation failed: " + result.error);
-        else
-            error = "Layout operation failed: " + result.error;
-        return;
-    }
-    if (result.action != FileDialogAction::import_layout)
-        return;
-    if (finish) {
-        ImGui::ClearIniSettings();
-        ImGui::LoadIniSettingsFromMemory(result.data.data(), result.data.size());
-        layout_initialized = true;
-    } else {
-        pending_layout_import = std::move(result.data);
-        layout_import_step = 1;
-    }
-}
-
-void App::advance_layout_import() {
-    if (!layout_import_step)
-        return;
-    if (layout_import_step == 1) {
-        layout_windows_to_reopen.clear();
-        const auto close = [&](bool &open) {
-            if (open) {
-                open = false;
-                layout_windows_to_reopen.push_back(&open);
-            }
-        };
-        close(show_rack); close(show_clocks); close(show_inspector); close(show_memory);
-        close(show_breakpoints); close(show_monitor); close(show_console);
-        close(show_disassembly); close(show_video); close(show_log); close(show_mixer);
-        close(show_project_files); close(show_text_editor); close(show_license); close(show_about);
-        close(show_settings); close(show_add_card); close(show_card_info);
-        for (auto &tool : tools)
-            close(tool.open);
-    } else if (layout_import_step == 3) {
-        ImGui::ClearIniSettings();
-        ImGui::LoadIniSettingsFromMemory(pending_layout_import.data(),
-                                         pending_layout_import.size());
-        layout_initialized = true;
-    } else if (layout_import_step == 4) {
-        for (bool *open : layout_windows_to_reopen)
-            *open = true;
-        layout_windows_to_reopen.clear();
-    } else if (layout_import_step == 5) {
-        pending_layout_import.clear();
-        layout_import_step = 0;
-        return;
-    }
-    ++layout_import_step;
-}
-
-void App::reset_layout() {
-    ImGui::ClearIniSettings();
-    show_rack = true;
-    show_project_files = true;
-    show_clocks = true;
-    show_rack_info = true;
-    show_inspector = true;
-    show_memory_buses = true;
-    show_memory = true;
-    show_disassembly = true;
-    show_video = true;
-    show_monitor = true;
-    show_console = true;
-    show_log = true;
-    show_mixer = true;
-    show_breakpoints = true;
-    show_text_editor = false;
-    show_oscilloscope = false;
-    layout_initialized = false;
-}
-
 void App::settings() {
     if (!show_settings)
         return;
 
     const auto *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(920.0f, viewport->WorkSize.x * 0.9f),
-                                  std::min(620.0f, viewport->WorkSize.y * 0.9f)), ImGuiCond_Appearing);
+    layout::set_next_form_size(std::min(920.0f, viewport->WorkSize.x * 0.9f),
+                               std::min(620.0f, viewport->WorkSize.y * 0.9f));
     if (!ImGui::Begin("Settings", &show_settings, ImGuiWindowFlags_NoDocking)) {
         if (!show_settings)
             discard_settings_draft();
@@ -465,7 +339,7 @@ void App::settings() {
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##settings-search", "Filter settings", search, sizeof(search));
     const bool filtering = search[0] != '\0';
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    const float footer = layout::settings_footer_height();
     auto entry_matches = [&](const SettingsEntry &entry) {
         return matches(entry.label, search) || matches(entry.name, search) ||
                matches(entry.description, search) || matches(entry.category, search);
@@ -483,61 +357,65 @@ void App::settings() {
         });
     };
 
-    ImGui::BeginChild("settings-sidebar", ImVec2(180.0f, -footer));
-    for (const auto &top : top_levels) {
-        const auto it = children.find(top);
-        const bool direct = leaves.contains(top) && (!filtering || category_matches(top));
-        bool visible = direct;
-        if (it != children.end()) {
-            for (const auto &sub : it->second)
-                visible |= !filtering || category_matches(top + "/" + sub);
-        }
-        if (filtering && !visible && !matches(top, search)) continue;
-        ImGui::TextDisabled("%s", top.c_str());
-        if (direct && ImGui::Selectable(top == "Plugins" ? "Text formats" : "General",
-                                        selected_category == top))
-            selected_category = top;
-        if (it != children.end()) {
-            for (const auto &sub : it->second) {
-                const std::string path = top + "/" + sub;
-                if (filtering && !category_matches(path)) continue;
-                if (ImGui::Selectable(sub.c_str(), selected_category == path))
-                    selected_category = path;
+    const bool sidebar = ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 30;
+    if (sidebar) {
+        ImGui::BeginChild("settings-sidebar", ImVec2(std::max(180.0f, ImGui::GetFontSize() * 8), -footer));
+        for (const auto &top : top_levels) {
+            const auto it = children.find(top);
+            const bool direct = leaves.contains(top) && (!filtering || category_matches(top));
+            bool visible = direct;
+            if (it != children.end()) {
+                for (const auto &sub : it->second)
+                    visible |= !filtering || category_matches(top + "/" + sub);
+            }
+            if (filtering && !visible && !matches(top, search)) continue;
+            ImGui::TextDisabled("%s", top.c_str());
+            if (direct && ImGui::Selectable(top == "Plugins" ? "Text formats" : "General",
+                                            selected_category == top))
+                selected_category = top;
+            if (it != children.end()) {
+                for (const auto &sub : it->second) {
+                    const std::string path = top + "/" + sub;
+                    if (filtering && !category_matches(path)) continue;
+                    if (ImGui::Selectable(sub.c_str(), selected_category == path))
+                        selected_category = path;
+                }
             }
         }
+        ImGui::EndChild();
+        ImGui::SameLine();
+    } else if (!filtering) {
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##settings-category", selected_category.c_str())) {
+            for (const auto &category : leaves)
+                if (ImGui::Selectable(category.c_str(), category == selected_category))
+                    selected_category = category;
+            ImGui::EndCombo();
+        }
     }
-    ImGui::EndChild();
-
-    ImGui::SameLine();
     ImGui::BeginChild("settings-content", ImVec2(0.0f, -footer));
+    const bool inline_labels = layout::inline_form_labels();
     bool open_reset_layout = false;
     for (const auto &category : leaves) {
         if (!filtering && category != selected_category) continue;
         if (filtering && !category_matches(category)) continue;
         if (filtering) ImGui::TextDisabled("%s", category.c_str());
         ImGui::PushID(category.c_str());
-        if (ImGui::BeginTable("fields", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        if (layout::begin_form_table("fields", inline_labels, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
             auto row = [&](const char *label, const char *description = nullptr) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(label);
+                layout::form_label(label, inline_labels);
                 if (description && has_tooltip(description) && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", description);
-                ImGui::TableNextColumn();
+                layout::form_value(inline_labels);
             };
             if (category == "UI/Layout" && (!filtering || matches(category, search) ||
                 matches("Workspace layout Import Export Reset", search))) {
                 row("Workspace layout");
-                const bool layout_busy = layout_dialog_pending || layout_file_operation.valid() ||
-                                         layout_import_step != 0;
-                ImGui::BeginDisabled(layout_busy);
+                ImGui::BeginDisabled(layout_busy());
                 if (ImGui::Button("Import")) import_layout_dialog();
-                ImGui::SameLine();
+                layout::same_line_if_fits(layout::button_width("Export"));
                 if (ImGui::Button("Export")) export_layout_dialog();
-                ImGui::SameLine();
+                layout::same_line_if_fits(layout::button_width("Reset"));
                 if (ImGui::Button("Reset")) open_reset_layout = true;
                 ImGui::EndDisabled();
             }
@@ -585,24 +463,20 @@ void App::settings() {
     ImGui::EndChild();
 
     bool close_settings = false;
-    if (settings_dirty) {
-        ImGui::TextDisabled("Unapplied changes");
-        ImGui::SameLine();
-    }
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - 286));
-    if (ImGui::Button("Cancel", ImVec2(90, 0))) {
+    layout::settings_footer(settings_dirty);
+    if (ImGui::Button("Cancel", ImVec2(layout::settings_button_width("Cancel"), 0))) {
         discard_settings_draft();
         show_settings = false;
         close_settings = true;
     }
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::settings_button_width("Apply"));
     ImGui::BeginDisabled(!settings_dirty);
-    if (ImGui::Button("Apply", ImVec2(90, 0))) {
+    if (ImGui::Button("Apply", ImVec2(layout::settings_button_width("Apply"), 0))) {
         (void)apply_settings_draft(entries);
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("OK", ImVec2(90, 0))) {
+    layout::same_line_if_fits(layout::settings_button_width("OK"));
+    if (ImGui::Button("OK", ImVec2(layout::settings_button_width("OK"), 0))) {
         if (apply_settings_draft(entries)) {
             show_settings = false;
             close_settings = true;

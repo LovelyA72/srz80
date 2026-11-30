@@ -1,4 +1,5 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -132,8 +133,8 @@ void App::disassembly() {
     // the inter-line gap and bleed into the neighbouring row.
     const float row_band_height = ImGui::GetTextLineHeight() + 2.0f;
     const float row_band_offset = std::max(0.0f, (row_height - row_band_height) * 0.5f);
-    const size_t visible_rows = std::max<size_t>(
-        1, static_cast<size_t>(std::floor(ImGui::GetContentRegionAvail().y / row_height)));
+    const size_t visible_rows = static_cast<size_t>(
+        std::max(1.0f, std::floor(ImGui::GetContentRegionAvail().y / row_height)));
     const size_t window_rows = std::min<size_t>(1024, std::max<size_t>(128, visible_rows + 64));
 
     // Toolbar Controls
@@ -146,7 +147,7 @@ void App::disassembly() {
         queue_disassembly(selected, memory, pc, window_rows, DisasmRequestKind::Reset, true, visible_rows / 2);
     }
 
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Go to PC"));
     if (ImGui::Button("Go to PC")) {
         if (disasm_start != pc) {
             disasm_history.push_back(disasm_start);
@@ -159,7 +160,7 @@ void App::disassembly() {
         queue_disassembly(selected, memory, pc, window_rows, DisasmRequestKind::Reset, true, visible_rows / 2);
     }
 
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Back"));
     const bool can_go_back = !disasm_history.empty();
     if (!can_go_back)
         ImGui::BeginDisabled();
@@ -176,16 +177,16 @@ void App::disassembly() {
     if (!can_go_back)
         ImGui::EndDisabled();
 
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::checkbox_width("Hex"));
     ImGui::Checkbox("Hex", &disasm_show_hex);
 
-    ImGui::SameLine();
+    layout::same_line_if_fits(layout::button_width("Refresh"));
     if (ImGui::Button("Refresh"))
         disasm_cache.clear();
 
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(120);
-    if (srz80::gui::input_hexadecimal("Address", disasm_start, 16)) {
+    const uint32_t address_bits = maximum <= 0xFFFF ? 16 : maximum <= 0xFFFFFFFF ? 32 : 64;
+    layout::labeled_field("Address", layout::hex_width(), true);
+    if (srz80::gui::input_hexadecimal("##Address", disasm_start, address_bits)) {
         disasm_follow_pc = false;
         if (disasm_start > maximum)
             disasm_start = 0;

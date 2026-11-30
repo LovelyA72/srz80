@@ -1,4 +1,6 @@
 #include "../gui.hpp"
+#include "../layout.hpp"
+#include <srz80/imgui_input.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -62,44 +64,40 @@ void App::oscilloscope() {
         return;
     }
 
-    ImGui::SetNextItemWidth(100.0f);
-    ImGui::SliderInt("Timebase", &scope_timebase_ms, 2, 250, "%d ms");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(110.0f);
-    ImGui::SliderFloat("Gain", &scope_gain, 0.1f, 8.0f, "%.1fx", ImGuiSliderFlags_Logarithmic);
-    ImGui::SameLine();
+    layout::labeled_field("Timebase", layout::field_width("250 ms") + ImGui::GetFontSize());
+    srz80::gui::slider_int("##Timebase", &scope_timebase_ms, 2, 250, "%d ms");
+    layout::labeled_field("Gain", layout::field_width("8.0x") + ImGui::GetFontSize(), true);
+    srz80::gui::slider_float("##Gain", &scope_gain, 0.1f, 8.0f, "%.1fx", ImGuiSliderFlags_Logarithmic);
+    layout::same_line_if_fits(layout::checkbox_width("Freeze"));
     ImGui::Checkbox("Freeze", &scope_frozen);
-    ImGui::SameLine();
     const char *display_modes[] = {"Mono", "Stereo"};
     int display_mode = scope_stereo ? 1 : 0;
-    ImGui::SetNextItemWidth(90.0f);
-    if (ImGui::Combo("Mode", &display_mode, display_modes, 2)) {
+    layout::labeled_field("Mode", layout::field_width("Stereo") + ImGui::GetFrameHeight(), true);
+    if (ImGui::Combo("##Mode", &display_mode, display_modes, 2)) {
         scope_stereo = display_mode == 1;
         if (!scope_stereo)
             scope_xy_mode = false;
     }
     if (scope_stereo) {
-        ImGui::SameLine();
+        layout::same_line_if_fits(layout::checkbox_width("X-Y"));
         ImGui::Checkbox("X-Y", &scope_xy_mode);
     }
 
     const char *channels[] = {"Left", "Right"};
     if (scope_stereo) {
-        ImGui::SetNextItemWidth(95.0f);
-        ImGui::Combo("Trigger", &scope_trigger_channel, channels, 2);
-        ImGui::SameLine();
+        layout::labeled_field("Trigger", layout::field_width("Right") + ImGui::GetFrameHeight());
+        ImGui::Combo("##Trigger", &scope_trigger_channel, channels, 2);
     } else {
         ImGui::TextUnformatted("Trigger: Mono");
-        ImGui::SameLine();
     }
-    ImGui::SetNextItemWidth(130.0f);
-    ImGui::SliderInt("Level", &scope_trigger_level, -100, 100, "%d%%");
-    ImGui::SameLine();
+    layout::labeled_field("Level", layout::field_width("-100%") + ImGui::GetFontSize(), true);
+    srz80::gui::slider_int("##Level", &scope_trigger_level, -100, 100, "%d%%");
+    layout::same_line_if_fits(layout::checkbox_width("Rising edge"));
     ImGui::Checkbox("Rising edge", &scope_trigger_rising);
     if (scope_stereo && !scope_xy_mode) {
-        ImGui::SameLine();
+        layout::same_line_if_fits(layout::checkbox_width("L"));
         ImGui::Checkbox("L", &scope_show_left);
-        ImGui::SameLine();
+        layout::same_line_if_fits(layout::checkbox_width("R"));
         ImGui::Checkbox("R", &scope_show_right);
     }
 

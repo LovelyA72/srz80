@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <imgui.h>
@@ -23,6 +24,67 @@ bool reset_on_middle_click(T &value, const T &reset_value) {
         return false;
     value = reset_value;
     return true;
+}
+
+namespace detail {
+
+template <typename T>
+bool slider_value_popup(const char *label, T &value, T minimum, T maximum, ImGuiSliderFlags flags) {
+    if ((flags & ImGuiSliderFlags_NoInput) || ImGui::GetItemID() != ImGui::GetID(label))
+        return false;
+    bool changed = false;
+    ImGui::PushID(label);
+    if (ImGui::BeginPopupContextItem("##slider-value")) {
+        std::array<char, 64> editing{};
+        std::to_chars(editing.data(), editing.data() + editing.size() - 1, value);
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("-000.00000000").x +
+                                ImGui::GetStyle().FramePadding.x * 2);
+        constexpr auto filter = std::floating_point<T> ? ImGuiInputTextFlags_CharsScientific
+                                                        : ImGuiInputTextFlags_CharsDecimal;
+        if (ImGui::InputText("##value", editing.data(), editing.size(), filter |
+                             ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue)) {
+            std::string_view text(editing.data());
+            if (text.starts_with('+'))
+                text.remove_prefix(1);
+            T parsed{};
+            const auto end = text.data() + text.size();
+            const auto result = std::from_chars(text.data(), end, parsed);
+            if (result.ec == std::errc{} && result.ptr == end && std::isfinite(parsed)) {
+                const auto [low, high] = std::minmax(minimum, maximum);
+                const T new_value = std::clamp(parsed, low, high);
+                changed = new_value != value;
+                value = new_value;
+            }
+            ImGui::CloseCurrentPopup();
+        } else if (ImGui::IsItemDeactivated()) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+} // namespace detail
+
+inline bool slider_int(const char *label, int *value, int minimum, int maximum,
+                       const char *format = "%d", ImGuiSliderFlags flags = 0) {
+    const bool changed = ImGui::SliderInt(label, value, minimum, maximum, format, flags);
+    return detail::slider_value_popup(label, *value, minimum, maximum, flags) || changed;
+}
+
+inline bool slider_float(const char *label, float *value, float minimum, float maximum,
+                         const char *format = "%.3f", ImGuiSliderFlags flags = 0) {
+    const bool changed = ImGui::SliderFloat(label, value, minimum, maximum, format, flags);
+    return detail::slider_value_popup(label, *value, minimum, maximum, flags) || changed;
+}
+
+inline bool vertical_slider_int(const char *label, const ImVec2 &size, int *value, int minimum,
+                               int maximum, const char *format = "%d", ImGuiSliderFlags flags = 0) {
+    const bool changed = ImGui::VSliderInt(label, size, value, minimum, maximum, format, flags);
+    return detail::slider_value_popup(label, *value, minimum, maximum, flags) || changed;
 }
 
 template <std::unsigned_integral T>

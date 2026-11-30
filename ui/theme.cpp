@@ -104,11 +104,21 @@ const std::string &ui_theme_names() {
     return names;
 }
 
-bool apply_ui_theme(std::string_view name) {
+bool has_ui_theme(std::string_view name) {
+    for (const auto &theme : themes)
+        if (name == theme.name)
+            return true;
+    return false;
+}
+
+bool apply_ui_theme(std::string_view name, float scale) {
     for (const auto &theme : themes) {
         if (name == theme.name) {
             ImGui::GetStyle() = ImGuiStyle{};
             theme.apply();
+            auto &style = ImGui::GetStyle();
+            style.ScaleAllSizes(scale);
+            style.FontScaleMain = scale;
             current_meter_color = theme.meter_color;
             return true;
         }
