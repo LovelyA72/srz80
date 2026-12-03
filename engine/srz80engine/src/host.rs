@@ -67,6 +67,8 @@ impl HostTables {
             struct_size: size_of::<SrhHostMemoryV1>() as u32,
             context,
             read_word: Some(host_read_word),
+            transfer: Some(host_transfer),
+            fetch_window: Some(fetch_window),
         });
         let input = Box::new(SrhHostInputV1 {
             abi_version: SRH_ABI,
@@ -82,6 +84,7 @@ impl HostTables {
             struct_size: size_of::<SrhHostSignalsV1>() as u32,
             context,
             release: Some(release_signal),
+            subscribe_level: Some(subscribe_level),
         });
         let text = Box::new(SrhHostTextV1 {
             abi_version: SRH_ABI,
@@ -445,10 +448,23 @@ unsafe extern "C" fn host_map(
         }
         // Safety: the plugin supplies one of its own mapping records. The
         // header check keeps an older layout from being read as a newer one.
-        if !valid(mapping, size_of::<SrhMapping>()) {
+        if !valid(mapping, std::mem::offset_of!(SrhMapping, read_word)) {
             return SRH_INVALID;
         }
-        core.mapping(owner, unsafe { &*mapping }, result)
+        let mut full = SrhMapping::default();
+        let size = unsafe { (*mapping).struct_size } as usize;
+        // Copy complete fields only, including when an older plugin ends at peek
+        let prefix = std::mem::offset_of!(SrhMapping, read_word);
+        let pointers = ((size - prefix) / size_of::<usize>()).min(3);
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                mapping.cast::<u8>(),
+                (&mut full as *mut SrhMapping).cast::<u8>(),
+                prefix + pointers * size_of::<usize>(),
+            )
+        };
+        full.struct_size = size_of::<SrhMapping>() as u32;
+        core.mapping(owner, &full, result)
     })
 }
 
@@ -625,6 +641,22 @@ unsafe extern "C" fn host_signal_subscribe(
             return SRH_INVALID;
         };
         core.signal_subscribe(owner, signal, callback, callback_context, result)
+    })
+}
+
+unsafe extern "C" fn subscribe_level(
+    context: *mut c_void,
+    owner: Handle,
+    signal: Handle,
+    callback: Option<SrhSignalCallback>,
+    callback_context: *mut c_void,
+    result: *mut Handle,
+) -> SrhStatus {
+    guarded(std::ptr::null_mut(), || {
+        let (Some(core), Some(callback)) = (unsafe { core_from_host(context) }, callback) else {
+            return SRH_INVALID;
+        };
+        core.register_signal_listener(owner, signal, callback, callback_context, result, true)
     })
 }
 
@@ -823,6 +855,78 @@ unsafe extern "C" fn boundary_required(context: *mut c_void) -> c_int {
             1
         } else {
             0
+        }
+    })
+}
+
+unsafe extern "C" fn fetch_window(
+    context: *mut c_void,
+    master: Handle,
+    space: Handle,
+    address: u64,
+    out: *mut SrhFetchWindow,
+) -> SrhStatus {
+    guarded(std::ptr::null_mut(), || {
+        let Some(core) = (unsafe { core_from_host(context) }) else {
+            return SRH_INVALID;
+        };
+        if !valid(out, size_of::<SrhFetchWindow>()) {
+            return SRH_INVALID;
+        }
+        if !core.alive(master) || core.trace_capture.get() || !core.breakpoints.borrow().is_empty()
+        {
+            return SRH_UNAVAILABLE;
+        }
+        let routes = core.routes(space, address);
+        let [mapping] = routes.as_ref() else {
+            return SRH_UNAVAILABLE;
+        };
+        let api = &mapping.api;
+        if !mapping.active.get()
+            || !core.alive(mapping.owner)
+            || api.read.is_none()
+            || api.read_bytes.is_null()
+            || api.write.is_some()
+            || !api.write_bytes.is_null()
+        {
+            return SRH_UNAVAILABLE;
+        }
+        let cache = core.route_cache.borrow();
+        let Some(region) = &cache.recent else {
+            return SRH_UNAVAILABLE;
+        };
+        unsafe {
+            (*out).first = region.first;
+            (*out).last = region.last;
+            (*out).bytes = api.read_bytes.add((region.first - api.first) as usize);
+            (*out).revision = core.fetch_revision.as_ptr();
+            (*out).stamp = core.fetch_revision.get();
+        }
+        SRH_OK
+    })
+}
+
+unsafe extern "C" fn host_transfer(
+    context: *mut c_void,
+    master: Handle,
+    space: Handle,
+    address: u64,
+    bytes: *mut u8,
+    size: u32,
+    write: u32,
+) -> SrhStatus {
+    guarded(std::ptr::null_mut(), || {
+        let Some(core) = (unsafe { core_from_host(context) }) else {
+            return SRH_INVALID;
+        };
+        if !matches!(size, 2 | 4) || bytes.is_null() || write > 1 {
+            return SRH_INVALID;
+        }
+        if unsafe { core.direct_transfer(master, space, address, bytes, size as usize, write != 0) }
+        {
+            SRH_OK
+        } else {
+            SRH_UNAVAILABLE
         }
     })
 }

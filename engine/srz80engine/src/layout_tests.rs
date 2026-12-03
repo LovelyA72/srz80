@@ -46,7 +46,7 @@ fn structure_sizes_match_the_c_headers() {
     assert_eq!(size_of::<ffi::SrhValue>(), 152);
     assert_eq!(size_of::<ffi::SrhProperty>(), 64);
     assert_eq!(size_of::<ffi::SrhConfig>(), 112);
-    assert_eq!(size_of::<ffi::SrhMapping>(), 80);
+    assert_eq!(size_of::<ffi::SrhMapping>(), 96);
     assert_eq!(size_of::<ffi::SrhImagePart>(), 24);
     assert_eq!(size_of::<ffi::SrhConfigEntry>(), 96);
     assert_eq!(size_of::<ffi::SrhCardDescriptor>(), 128);
@@ -56,7 +56,8 @@ fn structure_sizes_match_the_c_headers() {
     assert_eq!(size_of::<ffi::SrhHostResourcesV1>(), 24);
     assert_eq!(size_of::<ffi::SrhHostProjectFilesV1>(), 40);
     assert_eq!(size_of::<ffi::SrhHostDebugV1>(), 72);
-    assert_eq!(size_of::<ffi::SrhHostMemoryV1>(), 24);
+    assert_eq!(size_of::<ffi::SrhFetchWindow>(), 48);
+    assert_eq!(size_of::<ffi::SrhHostMemoryV1>(), 40);
     assert_eq!(size_of::<ffi::SrhHostInputV1>(), 48);
     assert_eq!(size_of::<ffi::SrhHostTextV1>(), 24);
     assert_eq!(size_of::<ffi::SrhHostVideoV1>(), 40);
@@ -64,7 +65,7 @@ fn structure_sizes_match_the_c_headers() {
     assert_eq!(size_of::<ffi::SrhHostAudioV1>(), 40);
     assert_eq!(size_of::<ffi::SrhHostConfigV1>(), 48);
     assert_eq!(size_of::<ffi::SrhHostProvidersV1>(), 32);
-    assert_eq!(size_of::<ffi::SrhHostSignalsV1>(), 24);
+    assert_eq!(size_of::<ffi::SrhHostSignalsV1>(), 32);
     assert_eq!(size_of::<ffi::SrhDataProviderV1>(), 296);
 }
 
@@ -98,6 +99,12 @@ fn tail_field_offsets_match_the_c_headers() {
     assert_eq!(offset_of!(ffi::SrzPluginDescriptor, memory_space_config_key), 120);
     assert_eq!(offset_of!(ffi::SrzPluginDescriptor, memory_space_label), 128);
 
+    assert_eq!(offset_of!(ffi::SrhMapping, read_bytes), 80);
+    assert_eq!(offset_of!(ffi::SrhMapping, write_bytes), 88);
+    assert_eq!(offset_of!(ffi::SrhFetchWindow, revision), 32);
+    assert_eq!(offset_of!(ffi::SrhHostMemoryV1, transfer), 24);
+    assert_eq!(offset_of!(ffi::SrhHostMemoryV1, fetch_window), 32);
+    assert_eq!(offset_of!(ffi::SrhHostSignalsV1, subscribe_level), 24);
     assert_eq!(offset_of!(ffi::ShouryoHost, query), 152);
     assert_eq!(offset_of!(ffi::SrhHostProjectFilesV1, project_root), 16);
     assert_eq!(offset_of!(ffi::SrhHostProjectFilesV1, read_file), 24);

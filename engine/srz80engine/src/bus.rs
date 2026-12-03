@@ -37,6 +37,16 @@ impl Core {
         if mapping.last > maximum {
             return SRH_INVALID;
         }
+        if (!mapping.read_bytes.is_null() && mapping.read.is_none())
+            || (!mapping.write_bytes.is_null() && mapping.write.is_none())
+        {
+            return SRH_INVALID;
+        }
+        if (!mapping.read_bytes.is_null() || !mapping.write_bytes.is_null())
+            && mapping.last - mapping.first >= isize::MAX as u64
+        {
+            return SRH_INVALID;
+        }
         if mapping.read.is_none() && mapping.write.is_none() {
             return SRH_INVALID;
         }
@@ -51,6 +61,8 @@ impl Core {
             write: mapping.write,
             peek: mapping.peek,
             read_word: mapping.read_word,
+            read_bytes: mapping.read_bytes,
+            write_bytes: mapping.write_bytes,
         };
         self.mappings.borrow_mut().push(Rc::new(Mapping {
             id,
@@ -64,6 +76,7 @@ impl Core {
         if self.depth.get() != 0 {
             self.collection_pending.set(true);
         } else {
+            self.expire_fetch_windows();
             self.route_cache.borrow_mut().clear();
         }
         // Safety: the caller supplied a valid output pointer.
@@ -80,6 +93,7 @@ impl Core {
             else {
                 return SRH_NOT_FOUND;
             };
+            self.expire_fetch_windows();
             mapping.active.set(false);
         }
         self.collection_pending.set(true);
@@ -92,6 +106,8 @@ impl Core {
     /// allocating on cache hits. The returned handle owns a snapshot so
     /// the caller may invoke plugin code while holding it.
     pub fn routes(&self, space: Handle, address: u64) -> Rc<[Rc<Mapping>]> {
+        // Keep alternating ROM, RAM and device accesses off the region tree
+        let slot = ((address >> 12) as usize) & 15;
         {
             let mut cache = self.route_cache.borrow_mut();
             if let Some(region) = &cache.recent {
@@ -99,9 +115,18 @@ impl Core {
                     return Rc::clone(&region.mappings);
                 }
             }
+            if let Some(region) = &cache.pages[slot] {
+                if region.space == space && region.first <= address && address <= region.last {
+                    let region = Rc::clone(region);
+                    let result = Rc::clone(&region.mappings);
+                    cache.recent = Some(region);
+                    return result;
+                }
+            }
             if let Some((_, region)) = cache.regions.range(..=(space, address)).next_back() {
                 if region.space == space && address <= region.last {
                     let region = Rc::clone(region);
+                    cache.pages[slot] = Some(Rc::clone(&region));
                     let result = Rc::clone(&region.mappings);
                     cache.recent = Some(region);
                     return result;
@@ -151,6 +176,7 @@ impl Core {
         });
         let mut cache = self.route_cache.borrow_mut();
         cache.regions.insert((space, first), Rc::clone(&region));
+        cache.pages[slot] = Some(Rc::clone(&region));
         cache.recent = Some(region);
         result
     }
@@ -250,14 +276,17 @@ impl Core {
                     continue;
                 };
                 let mut byte = 0u8;
-                // Safety: `context` belongs to the mapping owner, which is
-                // alive, and the callback was declared by that plugin.
-                let status = unsafe { read(mapping.api.context, address, &mut byte) };
-                if status == SRH_UNAVAILABLE {
-                    continue;
-                }
-                if status != SRH_OK {
-                    return status;
+                if mapping.api.read_bytes.is_null() {
+                    let status = unsafe { read(mapping.api.context, address, &mut byte) };
+                    if status == SRH_UNAVAILABLE {
+                        continue;
+                    }
+                    if status != SRH_OK {
+                        return status;
+                    }
+                } else {
+                    let offset = (address - mapping.api.first) as usize;
+                    byte = unsafe { *mapping.api.read_bytes.add(offset) };
                 }
                 if !driven {
                     *value = byte;
@@ -393,6 +422,15 @@ impl Core {
                 let Some(write) = mapping.api.write else {
                     continue;
                 };
+                if !mapping.api.write_bytes.is_null() {
+                    unsafe {
+                        *mapping
+                            .api
+                            .write_bytes
+                            .add((address - mapping.api.first) as usize) = value
+                    };
+                    continue;
+                }
                 // Safety: see `read`.
                 let status = unsafe { write(mapping.api.context, address, value) };
                 if status != SRH_OK {
@@ -448,6 +486,58 @@ impl Core {
         result
     }
 
+    /// The caller supplies size readable bytes for writes or writable bytes for reads
+    pub(crate) unsafe fn direct_transfer(
+        &self,
+        master: Handle,
+        space: Handle,
+        address: u64,
+        bytes: *mut u8,
+        size: usize,
+        write: bool,
+    ) -> bool {
+        if self.trace_capture.get()
+            || !self.breakpoints.borrow().is_empty()
+            || (master != 0 && !self.alive(master))
+        {
+            return false;
+        }
+        let Some(last) = address.checked_add(size as u64 - 1) else {
+            return false;
+        };
+        let routes = self.routes(space, address);
+        let [mapping] = routes.as_ref() else {
+            return false;
+        };
+        if !mapping.active.get()
+            || !self.alive(mapping.owner)
+            || self
+                .route_cache
+                .borrow()
+                .recent
+                .as_ref()
+                .map_or(true, |r| last > r.last)
+        {
+            return false;
+        }
+        let api = &mapping.api;
+        let offset = address - api.first;
+        if offset > (isize::MAX as u64).saturating_sub(size as u64) {
+            return false;
+        }
+        // Mapping storage is stable while active and this transfer calls no plugin
+        unsafe {
+            if write && !api.write_bytes.is_null() && api.write.is_some() {
+                std::ptr::copy(bytes, api.write_bytes.add(offset as usize), size);
+            } else if !write && !api.read_bytes.is_null() && api.read.is_some() {
+                std::ptr::copy(api.read_bytes.add(offset as usize), bytes, size);
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Contiguous, side-effect-free little-endian read.  It succeeds only when
     /// the byte-bus semantics can be preserved: one mapping covering all four
     /// bytes, no active tracing and no breakpoints.
@@ -473,10 +563,8 @@ impl Core {
         if first.len() != 1 {
             return SRH_UNAVAILABLE;
         }
-        let mapping = Rc::clone(&first[0]);
-        let Some(read_word) = mapping.api.read_word else {
-            return SRH_UNAVAILABLE;
-        };
+        let mapping = &first[0];
+
         if !mapping.active.get() || !self.alive(mapping.owner) {
             return SRH_UNAVAILABLE;
         }
@@ -491,6 +579,16 @@ impl Core {
         {
             return SRH_UNAVAILABLE;
         }
+        if !mapping.api.read_bytes.is_null() {
+            let offset = (address - mapping.api.first) as usize;
+            *value = u32::from_le_bytes(unsafe {
+                mapping.api.read_bytes.add(offset).cast::<[u8; 4]>().read()
+            });
+            return SRH_OK;
+        }
+        let Some(read_word) = mapping.api.read_word else {
+            return SRH_UNAVAILABLE;
+        };
         self.enter_frame();
         let mut word = 0u32;
         // Safety: the mapping owner is alive and declared this callback.

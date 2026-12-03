@@ -153,6 +153,8 @@ pub struct SrhMapping {
     pub write: Option<SrhWrite>,
     pub peek: Option<SrhRead>,
     pub read_word: Option<SrhReadWord>,
+    pub read_bytes: *const u8,
+    pub write_bytes: *mut u8,
 }
 
 #[repr(C)]
@@ -425,12 +427,44 @@ pub struct SrhHostDebugV1 {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SrhFetchWindow {
+    pub abi_version: u32,
+    pub struct_size: u32,
+    pub first: u64,
+    pub last: u64,
+    pub stamp: u64,
+    pub revision: *const u64,
+    pub bytes: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SrhHostMemoryV1 {
     pub abi_version: u32,
     pub struct_size: u32,
     pub context: *mut c_void,
     pub read_word:
         Option<unsafe extern "C" fn(*mut c_void, SrhHandle, SrhHandle, u64, *mut u32) -> SrhStatus>,
+    pub transfer: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            SrhHandle,
+            SrhHandle,
+            u64,
+            *mut u8,
+            u32,
+            u32,
+        ) -> SrhStatus,
+    >,
+    pub fetch_window: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            SrhHandle,
+            SrhHandle,
+            u64,
+            *mut SrhFetchWindow,
+        ) -> SrhStatus,
+    >,
 }
 
 #[repr(C)]
@@ -593,6 +627,16 @@ pub struct SrhHostSignalsV1 {
     pub struct_size: u32,
     pub context: *mut c_void,
     pub release: Option<unsafe extern "C" fn(*mut c_void, SrhHandle, SrhHandle) -> SrhStatus>,
+    pub subscribe_level: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            SrhHandle,
+            SrhHandle,
+            Option<SrhSignalCallback>,
+            *mut c_void,
+            *mut SrhHandle,
+        ) -> SrhStatus,
+    >,
 }
 
 #[repr(C)]
@@ -1041,6 +1085,8 @@ impl SrhMapping {
             write: None,
             peek: None,
             read_word: None,
+            read_bytes: std::ptr::null(),
+            write_bytes: std::ptr::null_mut(),
         }
     }
 }

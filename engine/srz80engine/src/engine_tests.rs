@@ -894,6 +894,8 @@ fn table_mapping(space: u64, table: *mut u8, first: u64, last: u64, priority: i3
         write: Some(table_write),
         peek: None,
         read_word: None,
+        read_bytes: std::ptr::null(),
+        write_bytes: std::ptr::null_mut(),
     }
 }
 

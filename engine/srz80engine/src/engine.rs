@@ -1959,6 +1959,7 @@ pub extern "C" fn srz80_engine_set_trace_capture(
     // Safety: `engine` is owned by the caller's thread.
     if let Some(core) = unsafe { (*engine).core() } {
         guarded_void(engine, || {
+            core.expire_fetch_windows();
             core.trace_capture.set(enabled != 0);
             core.trace_capture_operations
                 .set(operations & (SRH_READ | SRH_WRITE));

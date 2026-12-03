@@ -193,6 +193,7 @@ impl Core {
 
     /// Restores an execution state into the existing rack.
     pub fn load_state(&self, json_text: &str) -> Result<(), String> {
+        self.expire_fetch_windows();
         if self
             .all_cards()
             .iter()

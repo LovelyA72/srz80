@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <srz80/abi.h>
+#include <srz80/signals.h>
 #include <utility>
 namespace srz80::sdk {
 template <class F> SrhStatus guard(F &&fn) noexcept {
@@ -12,6 +13,15 @@ template <class F> SrhStatus guard(F &&fn) noexcept {
 }
 template <class T> bool valid(const T *p) {
     return p && p->abi_version == SRH_ABI && p->struct_size >= sizeof(T);
+}
+template <> inline bool valid<SrhHostSignalsV1>(const SrhHostSignalsV1 *p) {
+    return p && p->abi_version == SRH_ABI && p->struct_size >= offsetof(SrhHostSignalsV1, subscribe_level);
+}
+template <> inline bool valid<SrhHostMemoryV1>(const SrhHostMemoryV1 *p) {
+    return p && p->abi_version == SRH_ABI && p->struct_size >= offsetof(SrhHostMemoryV1, transfer);
+}
+template <> inline bool valid<SrhHostDebugV1>(const SrhHostDebugV1 *p) {
+    return p && p->abi_version == SRH_ABI && p->struct_size >= offsetof(SrhHostDebugV1, trace_enabled);
 }
 // Image parts were appended after config_json. Existing hosts that provide the
 // pre-image-parts SrhConfig remain valid. Consumers guard the new tail fields.

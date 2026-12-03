@@ -64,6 +64,10 @@ typedef struct SrhMapping {
     SrhRead peek;
     /* Optional contiguous, side-effect-free little-endian read. */
     SrhReadWord read_word;
+    /* Optional plain memory covering first..last, stable until unmap.
+       Access through these pointers must be equivalent to the byte callbacks */
+    const uint8_t *read_bytes;
+    uint8_t *write_bytes;
 } SrhMapping;
 typedef struct SrhConfig {
     SRH_HEADER;
@@ -163,10 +167,24 @@ typedef struct SrhHostDebugV1 {
    preserve byte-bus semantics (one contiguous mapping, no active tracing or
    breakpoints); clients must fall back to byte reads otherwise. */
 typedef SrhStatus(SRH_CALL *SrhHostReadWord)(void *, SrhHandle, SrhHandle, uint64_t, uint32_t *);
+/* Check *revision against stamp immediately before every access, on the
+   simulation thread. A host call can expire the window. The revision pointer
+   stays valid for the lifetime of the CPU instance */
+typedef struct SrhFetchWindow {
+    SRH_HEADER;
+    uint64_t first, last, stamp;
+    const uint64_t *revision;
+    const uint8_t *bytes;
+} SrhFetchWindow;
 typedef struct SrhHostMemoryV1 {
     SRH_HEADER;
     void *context;
     SrhHostReadWord read_word;
+    /* Transfer 2 or 4 bytes in ascending address order. UNAVAILABLE means
+       no bytes were transferred and the caller should use the byte bus */
+    SrhStatus (SRH_CALL *transfer)(void *, SrhHandle, SrhHandle, uint64_t,
+                                   uint8_t *bytes, uint32_t size, uint32_t write);
+    SrhStatus (SRH_CALL *fetch_window)(void *, SrhHandle, SrhHandle, uint64_t, SrhFetchWindow *);
 } SrhHostMemoryV1;
 
 /* Deterministic byte-input queues owned by the host. */

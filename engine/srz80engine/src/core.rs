@@ -131,12 +131,14 @@ pub struct RouteRegion {
 pub struct RouteCache {
     pub regions: BTreeMap<(Handle, u64), Rc<RouteRegion>>,
     pub recent: Option<Rc<RouteRegion>>,
+    pub pages: [Option<Rc<RouteRegion>>; 16],
 }
 
 impl RouteCache {
     pub fn clear(&mut self) {
         self.regions.clear();
         self.recent = None;
+        self.pages.fill(None);
     }
 }
 
@@ -405,6 +407,8 @@ pub struct MappingApi {
     pub write: Option<SrhWrite>,
     pub peek: Option<SrhRead>,
     pub read_word: Option<SrhReadWord>,
+    pub read_bytes: *const u8,
+    pub write_bytes: *mut u8,
 }
 
 pub struct Mapping {
@@ -428,6 +432,7 @@ pub struct Event {
 }
 
 pub struct Listener {
+    pub replay_level: bool,
     pub id: Handle,
     pub owner: Handle,
     pub signal: Handle,
@@ -552,6 +557,7 @@ pub struct Core {
     pub pending_reset: Cell<Option<bool>>,
     /// Changes whenever clock/event topology or card liveness changes. Hot
     /// dispatch paths compare this scalar instead of rescanning registries.
+    pub fetch_revision: Cell<u64>,
     pub topology_generation: Cell<u64>,
     pub instruction_seq: RefCell<BTreeMap<Handle, u64>>,
     pub trace_kind: Cell<u32>,
@@ -663,6 +669,7 @@ impl Core {
             stopped_boundary: Cell::new(None),
             skip_boundary: Cell::new(None),
             pending_reset: Cell::new(None),
+            fetch_revision: Cell::new(1),
             topology_generation: Cell::new(1),
             instruction_seq: RefCell::new(BTreeMap::new()),
             trace_kind: Cell::new(0),
@@ -742,7 +749,12 @@ impl Core {
         handle != 0 && self.active_cards.borrow().contains(&handle)
     }
 
+    pub fn expire_fetch_windows(&self) {
+        self.fetch_revision.set(self.fetch_revision.get().wrapping_add(1));
+    }
+
     pub fn topology_changed(&self) {
+        self.expire_fetch_windows();
         self.topology_generation
             .set(self.topology_generation.get().wrapping_add(1));
     }
@@ -925,6 +937,7 @@ impl Core {
             mapping.visible.set(true);
         }
         if mappings_removed || mappings_became_visible {
+            self.expire_fetch_windows();
             self.route_cache.borrow_mut().clear();
         }
         for event in self.events.borrow().iter() {

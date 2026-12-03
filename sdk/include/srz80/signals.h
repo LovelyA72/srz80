@@ -9,6 +9,9 @@ typedef struct SrhHostSignalsV1 {
     SRH_HEADER;
     void *context;
     SrhStatus(SRH_CALL *release)(void *, SrhHandle owner, SrhHandle signal);
+    /* Level subscribers also sample the current level when plugged back in */
+    SrhStatus(SRH_CALL *subscribe_level)(void *, SrhHandle owner, SrhHandle signal,
+                                         SrhSignalCallback, void *, SrhHandle *);
 } SrhHostSignalsV1;
 #ifdef __cplusplus
 }

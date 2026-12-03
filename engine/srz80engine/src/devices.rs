@@ -356,6 +356,23 @@ impl Core {
         for id in changed {
             self.recompute(id);
         }
+        let listeners = self.listeners.borrow().clone();
+        for listener in listeners {
+            if listener.owner == owner
+                && listener.replay_level
+                && listener.active.get()
+                && listener.visible.get()
+                && self.alive(owner)
+            {
+                if let Ok(level) = self.sample(listener.signal) {
+                    let status = unsafe { (listener.callback)(listener.context, level) };
+                    if status != SRH_OK {
+                        self.run_state.set(RunState::Paused);
+                        *self.stop_reason.borrow_mut() = "Signal callback failed".into();
+                    }
+                }
+            }
+        }
         self.leave_frame();
         SRH_OK
     }
@@ -453,6 +470,7 @@ impl Core {
             return Err("Invalid breakpoint".to_string());
         }
         let id = self.next();
+        self.expire_fetch_windows();
         self.breakpoints.borrow_mut().push(crate::core::Breakpoint {
             id,
             card,

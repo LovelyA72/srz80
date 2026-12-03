@@ -301,6 +301,7 @@ impl Core {
         }
         self.suppress_once();
         self.tick(clock);
+        self.expire_fetch_windows();
         true
     }
 
@@ -442,6 +443,7 @@ impl Core {
 
     pub fn run(&self, event_budget: u64, until: u64) {
         self.run_impl(event_budget, until, None);
+        self.expire_fetch_windows();
     }
 
     pub fn run_slice(&self, event_budget: u64, until: u64, wall_budget_ns: u64) {
@@ -449,6 +451,7 @@ impl Core {
         let budget = wall_budget_ns.min(maximum);
         let deadline = Instant::now() + Duration::from_nanos(budget);
         self.run_impl(event_budget, until, Some(deadline));
+        self.expire_fetch_windows();
     }
 
     fn run_impl(&self, mut budget: u64, until: u64, deadline: Option<Instant>) {
@@ -718,7 +721,13 @@ impl Core {
                 && self.alive(listener.owner)
             {
                 // Safety: the listener belongs to a live owner.
-                let status = unsafe { (listener.callback)(listener.context, next) };
+                // Another listener may have driven the line again inside its callback
+                let level = if listener.replay_level {
+                    self.sample(id).unwrap_or(next)
+                } else {
+                    next
+                };
+                let status = unsafe { (listener.callback)(listener.context, level) };
                 if status != SRH_OK {
                     self.run_state.set(RunState::Paused);
                     *self.stop_reason.borrow_mut() = "Signal callback failed".to_string();
@@ -782,11 +791,24 @@ impl Core {
         context: *mut core::ffi::c_void,
         result: *mut Handle,
     ) -> SrhStatus {
+        self.register_signal_listener(owner, id, callback, context, result, false)
+    }
+
+    pub(crate) fn register_signal_listener(
+        &self,
+        owner: Handle,
+        id: Handle,
+        callback: SrhSignalCallback,
+        context: *mut core::ffi::c_void,
+        result: *mut Handle,
+        replay_level: bool,
+    ) -> SrhStatus {
         if !self.alive(owner) || !self.signals.borrow().contains_key(&id) || result.is_null() {
             return SRH_INVALID;
         }
         let handle = self.next();
         self.listeners.borrow_mut().push(Rc::new(Listener {
+            replay_level,
             id: handle,
             owner,
             signal: id,
